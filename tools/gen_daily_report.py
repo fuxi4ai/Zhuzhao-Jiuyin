@@ -47,6 +47,19 @@ ECHARTS_JS = ASSETS / "echarts.min.js"                        # ECharts 本地�
 ARTIFACT_PATH = config.ARTIFACT_ROOT / "zhuzhao-jiuyin-daily" / "index.html"  # 本地 artifact 镜像（非 live 真身；live 走 update_artifact·见 GOTCHAS ERR-20260722-002）
 
 
+
+def ledger_plevel_cols(cells, mechs):
+    """在途台账矩阵的信源列：按 P0→P3→其他→「—」排，只留有信号的列。
+    2026-12-01 渊图可信度 P→C、自媒体转录改 C3 后，经 yuantu_client 译回的 P3 会变多；
+    原写死 ["P1","P2","—"] 会让 P0/P3 信号计入在途总数却没有格子（VV 2026-12-01 回执指出）。"""
+    present = {p for (m, p) in cells if m in mechs and cells.get((m, p))}
+    order = ["P0", "P1", "P2", "P3"]
+    cols = [p for p in order if p in present]
+    cols += sorted(p for p in present if p not in order and p != "—")
+    if "—" in present:
+        cols.append("—")
+    return cols
+
 def iso(d): return f"{d[:4]}-{d[4:6]}-{d[6:]}" if d and "-" not in d else d
 
 
@@ -4005,12 +4018,12 @@ def render(D):
     cells = defaultdict(list)
     for li, g in enumerate(D["inflight"]):
         cells[(_mech(g["stype"]), g.get("plv") or "—")].append((li, g))
-    plvs = [p for p in ["P1", "P2", "—"] if any((m, p) in cells for m in MECHS)]
+    plvs = ledger_plevel_cols(cells, MECHS)
     mechs = [m for m in MECHS if any((m, p) in cells for p in plvs)]
     n_inflight = len(D["inflight"])
 
     def cid(m, p):
-        return "led_" + str(MECHS.index(m)) + "_" + {"P1": "a", "P2": "b", "—": "c"}[p]
+        return "led_" + str(MECHS.index(m)) + "_" + str(plvs.index(p))
     tmpls = ""
     dtmpls = ""   # 三级深详情卡（受益标的等）
     for m in mechs:

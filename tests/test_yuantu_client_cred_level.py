@@ -27,5 +27,21 @@ class YuantuCredLevelTest(unittest.TestCase):
         self.assertEqual(yc._best_source({"data_sources": [{"confidence_level": "C2（转述）"}]})[0], None)
 
 
+
+class LedgerPlevelColsTest(unittest.TestCase):
+    """日报在途矩阵信源列（VV 2026-12-01 回执：原写死 P1/P2/— 会漏 P0/P3 格）。"""
+    def test_p0_p3_and_unknown_get_columns(self):
+        import gen_daily_report as g
+        M = ["需求爆发", "供给冲击"]
+        cells = {("需求爆发", "P1"): [1], ("需求爆发", "P3"): [2], ("供给冲击", "—"): [3],
+                 ("供给冲击", "P0"): [4], ("需求爆发", "X9"): [5], ("未列机制", "P2"): [6]}
+        self.assertEqual(g.ledger_plevel_cols(cells, M), ["P0", "P1", "P3", "X9", "—"])
+
+    def test_current_shape_unchanged(self):
+        import gen_daily_report as g
+        cells = {("需求爆发", "P1"): [1], ("供给冲击", "P2"): [2], ("需求爆发", "—"): [3]}
+        self.assertEqual(g.ledger_plevel_cols(cells, ["需求爆发", "供给冲击"]), ["P1", "P2", "—"])
+
+
 if __name__ == "__main__":
     unittest.main()
