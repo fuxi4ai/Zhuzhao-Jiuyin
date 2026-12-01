@@ -30,6 +30,9 @@ from pathlib import Path
 BENE_EDGES = {"supplies", "used_in", "enables", "part_of", "requires", "causes", "constrains"}
 SIGNAL_CATS = {"demand_surge", "supply_shock", "persistent_imbalance"}
 _PLEVEL = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+# 渊图可信度 2026-12-01 起由 P0–P3 改为 C0–C3（只换字母、含义不变 · 渊图 rules/confidence_levels.md）。
+# 本侧 source_plevel、recap.db 历史与日报「机制×信源」矩阵用 P 词汇，读入时把 C_n 译回 P_n。
+_C2P = {"C0": "P0", "C1": "P1", "C2": "P2", "C3": "P3"}
 
 
 @lru_cache(maxsize=1)
@@ -50,6 +53,7 @@ def _best_source(node):
     best_p, latest = None, None
     for ds in node.get("data_sources", []) or []:
         lvl = ds.get("confidence_level")
+        lvl = _C2P.get(lvl, lvl)
         if lvl in _PLEVEL and (best_p is None or _PLEVEL[lvl] < _PLEVEL[best_p]):
             best_p = lvl
         dv = ds.get("data_vintage")
