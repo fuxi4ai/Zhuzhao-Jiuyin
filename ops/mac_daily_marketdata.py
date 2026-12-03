@@ -37,6 +37,9 @@ STATUS = os.path.join(ZZ, "ops", ".last_run_status")
 # 服务五个脚本：theme_etf / market_amount / limit_list / margin / ks50_index（2026-10-13 加）。
 # （intl_index / kr_stocks 不吃 --from；guarantee_ratio 用 --fetch。原注写「五表」与实际不符，2026-08-01 订正。）
 FROM = (datetime.now() - timedelta(days=7)).strftime("%Y%m%d")
+# 交易所统计、国内流动性回看 20 天（两个取数脚本的文件头要求定时调用至少回看 20 天；
+# 先到为准、重叠不改写）。2026-12-02 加。
+FROM_WIDE = (datetime.now() - timedelta(days=20)).strftime("%Y%m%d")
 
 # ── 陈旧判定策略（2026-09-22 加）──────────────────────────────────────────────
 # 动机＝2026-09-22 实撞：margin_daily 与 margin_guarantee_ratio 双双停在 09-15，其后
@@ -78,10 +81,15 @@ def log(msg):
     print(line, flush=True)
     _logf.write(line + "\n")
 
-def run(name, args, cwd):
+def run(name, args, cwd, timeout=None):
+    # timeout（秒）：2026-12-02 加，只给新接入的步骤用——它们排在收尾核对之前，
+    #   上游站点挂起而不超时会让整班到不了收尾、写不出状态戳。既有步骤不传，行为不变。
     log(f"▶ {name}")
     try:
-        p = subprocess.run([PY] + args, cwd=cwd, stdout=_logf, stderr=subprocess.STDOUT)
+        p = subprocess.run([PY] + args, cwd=cwd, stdout=_logf, stderr=subprocess.STDOUT, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        log(f"❌ {name} 超时（>{timeout} 秒，已终止）")
+        return False
     except Exception as e:
         log(f"❌ {name} 无法启动：{e}")
         return False
@@ -153,6 +161,28 @@ def main():
     ok &= run("intl_index",   [os.path.join(ZZ, "scripts/fetch_intl_index.py")], ZZ)
     ok &= run("kr_stocks",    [os.path.join(ZZ, "scripts/fetch_kr_stocks.py")], ZZ)
 
+    # ③b 原句芒云端班（market-data-daily-update）独写的腿迁入本入口（2026-12-02 Doctor 批 ·
+    #   写者收敛首批；方案见 Event-Attribution-Ledger/records/写者收敛与库职责划分-执行方案-2026-12-02.md）。
+    #   起因：该云端班自 2026-11-28 起每班空转（触发器失去设备绑定，通用教训 G-X311），
+    #   exchange_daily_info、cn_liquidity_daily 停在 20261127。
+    #   前两个脚本的安全闸在脚本内：写真实库须 --real 并持公共单写者锁（被占退出 3），取数在锁外，
+    #   单事务写入，先到为准，行数只增不减。--real 只在目标确是真实库时给（回归测试会把 DB 换成临时库）。
+    _real = []
+    try:
+        if os.path.samefile(DB, os.path.join(HOME, "Documents/Database/Market-Data/market_data.db")):
+            _real = ["--real"]
+    except OSError:
+        pass
+    ok &= run("exchange_info", [os.path.join(JQ, "fetch_exchange_daily_info.py"), "--db", DB,
+                                "--from", FROM_WIDE] + _real, JQ, timeout=600)
+    # ⚠ 下两步刻意不并入 ok（同 guarantee_ratio 的理由）：cn_liquidity 依赖外汇交易中心、中债、央行、
+    #   巨潮等多个站点，任一组失败即退出 1；fred_ust 依赖 FRED。失败由 run() 打 ❌ 进日志，
+    #   风险日报对各序列另有时效显示。并入 ok 会让偶发的站点故障把整班标 FAIL。
+    run("cn_liquidity", [os.path.join(JQ, "fetch_cn_liquidity.py"), "--db", DB,
+                         "--from", FROM_WIDE] + _real, JQ, timeout=900)
+    # 美债 FRED 序列 → fred_ust_daily（原仅烛阴云端班写；脚本无参数，目标库由 config 决定）
+    run("fred_ust", [os.path.join(ZZ, "scripts/fetch_fred_ust.py")], ZZ, timeout=300)
+
     # ④ 收尾：核各表 max 落日志 + 陈旧判定（2026-09-22 加）
     #    ⚠ 本段必须在**所有写库方之后**跑（2026-06-30 为 Market-Data 立的「体检挪到末位写库方」）。
     log("---- 各表 MAX(trade_date) ----")
@@ -161,7 +191,8 @@ def main():
         import sqlite3
         con = sqlite3.connect(f"file:{DB}?mode=ro&immutable=1", uri=True)
         for t in ["stock_daily","daily_market","theme_etf_daily","market_amount_daily",
-                  "limit_list_daily","margin_daily","us_anchor_daily","intl_index_daily","cn_index_daily"]:
+                  "limit_list_daily","margin_daily","us_anchor_daily","intl_index_daily","cn_index_daily",
+                  "exchange_daily_info","fred_ust_daily"]:
             try:
                 log(f"  {t:22s} {con.execute(f'SELECT MAX(trade_date) FROM {t}').fetchone()[0]}")
             except Exception as e:

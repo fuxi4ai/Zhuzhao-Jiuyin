@@ -61,7 +61,7 @@ def load_instrumented(db_path: Path, workdir: Path):
             raise SystemExit(f"❌ 常量改写未命中（{pat}）——源码已变，测试拒绝运行以防跑向真库")
     ns = {"__name__": "_instrumented_not_main", "__file__": str(SRC)}
     exec(compile(text, str(SRC), "exec"), ns)
-    ns["run"] = lambda name, args, cwd: True        # 桩：不触发任何取数/落库
+    ns["run"] = lambda name, args, cwd, timeout=None: True   # 桩：不触发任何取数/落库（timeout 参数 2026-12-02 随编排器同步）
     return ns
 
 
