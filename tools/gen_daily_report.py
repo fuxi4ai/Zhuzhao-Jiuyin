@@ -3583,6 +3583,8 @@ def render(D):
             'margin:16px 0 1px;line-height:1;letter-spacing:0;color:var(--tx)}'
             '.yts-b small{font-family:var(--zh);font-size:13px;font-weight:600;margin-left:4px}'
             '.yts-b.na{color:var(--sub)}'
+            # 日期降一级（同盘前栏 ext-idxv 20px）；上边距补 9px，让三格注脚底线对齐
+            '.yts-b.dt{font-size:20px;margin-top:25px}'
             '.yts-c{font-size:12px;color:var(--sub);margin-top:6px}'
             '.yts-m{color:var(--sub);font-size:10.5px;margin-top:6px;font-variant-numeric:tabular-nums;line-height:1.45}'
             '@media(max-width:760px){.yts{grid-template-columns:1fr}.yts-z+.yts-z{border-left:none;border-top:1px solid var(--line)}}'
@@ -3593,10 +3595,10 @@ def render(D):
             f'<div class="yts-b" style="color:{_c}">{_yts}<small>天</small></div>'
             f'<div class="yts-c">{_verdict}</div></div></div>'
             '<div class="yts-z"><div class="yts-in"><div class="yts-h"><span class="dot"></span>最新信号日</div>'
-            f'<div class="yts-b{" na" if _ytm == "—" else ""}">{_ytm}</div>'
+            f'<div class="yts-b dt{" na" if _ytm == "—" else ""}">{_ytm}</div>'
             '<div class="yts-m">渊图市场信号最近一次标注</div></div></div>'
             f'<div class="yts-z" title="{_kgtip}"><div class="yts-in"><div class="yts-h"><span class="dot"></span>最新图谱更新日</div>'
-            f'<div class="yts-b{" na" if _kgu == "—" else ""}">{_kgu}</div>'
+            f'<div class="yts-b dt{" na" if _kgu == "—" else ""}">{_kgu}</div>'
             f'<div class="yts-m">{_kgcap}</div></div></div>'
             '</div>')
 
