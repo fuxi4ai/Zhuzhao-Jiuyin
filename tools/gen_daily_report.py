@@ -32,6 +32,10 @@ import fundamentals_lookup as fl
 import risk_function                     # S2 计温 function 单一真源（与 calibrate 共用·G-X73）
 from lib.logger import get_logger
 logger = get_logger(__name__)
+# 只算不写开关（ERR-20261117-002 · 2026-12-03）：main() 的 --no-side-effects 置 True。
+# 打开时：隔日关注固定槽位不写回 docs/；回调级别读数子进程只跑 --json、不带 --update（不写剑酒青丘 index_research.db）；
+# 摘掉日志文件 handler（不追加 logs/app.log）；必须配 --output 指向正式成品目录之外。
+NO_SIDE_EFFECTS = False
 
 _sys.path.insert(0, str(config.PROJECT_ROOT / "scripts"))
 from fetch_theme_etf import THEME_ETF, BENCHMARK
@@ -228,6 +232,14 @@ def opp_exit_text(us=None, budget=None):
     if us and us.get("kind") == "echo":
         parts.append(f"同向锚 {us.get('tkr') or '—'} 的20日超额低于 {ANCHOR_BREAK_US_EX20:.0f}%")
     return "出现以下任一情况即移出本栏：" + "；".join(parts) + "。"
+
+
+def xb_band_text(band, date):
+    """「小鲍总仓位」栏显示值（ERR-20261116-001 · 2026-12-03）：入库闸门把判读说明写进了 position_band，
+    以「闸」开头的值不是课件的仓位，改显示「课件未给成数（截至 <该条日期>）」；其余原样。"""
+    if isinstance(band, str) and band.strip().startswith("闸"):
+        return f"课件未给成数（截至 {date or '日期不明'}）"
+    return band
 
 
 def fomc_meetings(cal):
@@ -774,8 +786,9 @@ def gather(date_cap=None):
     # 美股锚（隔日映射 L1）
     us = defaultdict(dict)
     try:
+        # ERR-20261117-003①（2026-12-03）：按隔夜映射截到 A 股数据日之前（严格早于），--date 回补不再读到今天的锚
         for d, t, p in md.execute("SELECT trade_date, ticker, pct_chg FROM us_anchor_daily "
-                                  "WHERE pct_chg IS NOT NULL"):
+                                  "WHERE pct_chg IS NOT NULL AND trade_date < ?", (data_day,)):
             us[t][d] = p / 100
     except sqlite3.OperationalError:
         pass
@@ -1360,7 +1373,7 @@ def gather(date_cap=None):
     # 文件在场则写回 docs/ 当日 json（两键），缺件则只随 D 渲染、不代建文件；没有当日产物 text="无"，不编数。
     try:
         import integration_slots as _islots
-        _intg2, _slots, _sinfo = _islots.ensure_slots(iso(data_day), write_back=True)
+        _intg2, _slots, _sinfo = _islots.ensure_slots(iso(data_day), write_back=not NO_SIDE_EFFECTS)
         if _intg is not None:
             for _k in _islots.SLOT_KEYS:
                 _intg[_k] = _slots[_k]
@@ -3442,10 +3455,12 @@ def grade_section(D):
             / "infrastructure" / "取数工具" / "adjustment_grade.py")
     g = None
     _errs = []
-    for args in (["--update", "--json"], ["--json"]):
+    _variants = (["--json"],) if NO_SIDE_EFFECTS else (["--update", "--json"], ["--json"])
+    _env = dict(_os.environ, PYTHONDONTWRITEBYTECODE="1") if NO_SIDE_EFFECTS else None
+    for args in _variants:
         try:
             r = subprocess.run([_sys.executable, str(tool)] + args,
-                               capture_output=True, text=True, timeout=150)
+                               capture_output=True, text=True, timeout=150, env=_env)
             if r.returncode == 0 and r.stdout.strip():
                 g = json.loads(r.stdout.strip().splitlines()[-1])
                 break
@@ -4148,7 +4163,7 @@ def render(D):
     _xbp = D.get("positions", {}).get("xiaobao")
     if _xbp:
         _pref = f'（偏好 {_xbp["pref"]}/5）' if _xbp.get("pref") is not None else ""
-        band_str = f'<div class="xb-band">小鲍总仓位：{_xbp["band"]}{_pref}</div>'
+        band_str = f'<div class="xb-band">小鲍总仓位：{xb_band_text(_xbp["band"], _xbp.get("date"))}{_pref}</div>'
     else:
         band_str = ""
     xb_rank = ""
@@ -4283,7 +4298,23 @@ def main():
     ap.add_argument("--no-archive", action="store_true", help="不移动旧报到 archived/")
     ap.add_argument("--no-deploy", action="store_true", help="不部署到 Cowork artifact（仅写 outputs/ 产物）")
     ap.add_argument("--date", help="数据日上限 YYYYMMDD（默认取最新行情日）")
+    ap.add_argument("--no-side-effects", action="store_true",
+                    help="只算不写：须配 --output（正式成品目录之外）；不写回 docs/ 槽位、级别读数不带 --update、不写 logs/app.log")
     args = ap.parse_args()
+
+    if args.no_side_effects:
+        if not args.output or (OUT_DIR.exists() and Path(args.output).resolve() == OUT_DIR.resolve()):
+            ap.error("--no-side-effects 必须配 --output，且不能指向正式成品目录")
+        global NO_SIDE_EFFECTS
+        NO_SIDE_EFFECTS = True
+        import logging as _logging
+        for _lg in [_logging.getLogger()] + [l for l in _logging.Logger.manager.loggerDict.values()
+                                              if isinstance(l, _logging.Logger)]:
+            for _h in list(_lg.handlers):
+                if isinstance(_h, _logging.FileHandler):
+                    _lg.removeHandler(_h)
+                    _h.close()
+        args.no_archive = args.no_deploy = True
 
     out_dir = Path(args.output) if args.output else OUT_DIR
     is_official = (out_dir.resolve() == OUT_DIR.resolve()) if OUT_DIR.exists() else not args.output

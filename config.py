@@ -122,7 +122,9 @@ def connect_write(db_path, **kw):
     Mac 原生路径(/Users/...)正常放行；沙箱内请设 ZZJY_DATABASE_ROOT=/tmp/dbroot
     走 /tmp 副本往返后整文件 cp 回。（GOTCHAS G019 · recap 反复损坏 2026-06-29）"""
     s = str(Path(db_path).resolve())
-    if (("/sessions/" in s) or ("/mnt/" in s)) and not os.environ.get("ZZJY_ALLOW_MOUNT_WRITE"):
+    # 2026-12-03 ERR-20261111-001：云端 VM 的整个 home 在 /sessions/ 下，裸 /sessions/ 子串会误拒 $HOME/dbroot 副本；
+    # 挂载盘一律落在 …/mnt/… 之下，只按 /mnt/ 段判定。
+    if ("/mnt/" in s) and not os.environ.get("ZZJY_ALLOW_MOUNT_WRITE"):
         raise RuntimeError(
             f"[connect_write] 拒绝直写挂载盘真盘: {db_path}\n"
             "  → 设 ZZJY_DATABASE_ROOT=/tmp/dbroot 走 /tmp 副本往返后整文件 cp 回；\n"

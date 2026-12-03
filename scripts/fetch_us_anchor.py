@@ -59,6 +59,17 @@ THEME_US = {
 BENCHMARK_US = "SPY"
 EXTRA = ["QQQ"]          # 科技主线扣β备选基准，一并入库
 
+# 每班全历史重取（ERR-20261202-001 · 2026-12-03）：雅虎等源给的是「取数当时」的复权价，除息后整段历史的
+# 复权基准都会变。只重写 --from 窗口会让 close_adj 一列混两种基准（窗口内新基准、窗口外旧基准）。
+# 故 yahoo/yfinance/stooq/tushare 各路一律从 FULL_HISTORY_START（与表内最早行同起点）拉到 --to 并整段覆盖写；
+# --from 早于它时以 --from 为准。stockanalysis 备胎路只有单日未复权价，不受此条影响。
+FULL_HISTORY_START = "2025-01-01"
+
+
+def fetch_start(from_date):
+    """实际下载起点：--from 与 FULL_HISTORY_START 取早者（YYYY-MM-DD 字符串可直接比较）。"""
+    return min(from_date, FULL_HISTORY_START)
+
 
 def all_tickers():
     return sorted({t for t, _ in THEME_US.values()} | {BENCHMARK_US, *EXTRA})
@@ -279,7 +290,9 @@ def main():
     args = ap.parse_args()
 
     tickers = all_tickers()
-    logger.info(f"待拉美股锚 {len(tickers)} 只 [{args.from_date}→{args.to_date}]: {tickers}")
+    start = args.from_date if args.source == "stockanalysis" else fetch_start(args.from_date)
+    logger.info(f"待拉美股锚 {len(tickers)} 只 [{start}→{args.to_date}]（--from {args.from_date}；"
+                f"全历史重取起点 {FULL_HISTORY_START}）: {tickers}")
     if args.dry_run:
         logger.info("dry-run，仅列出，不写库")
         return
@@ -326,7 +339,7 @@ def main():
         rows = None
         for fn in chain:
             try:
-                rows = fn(t, args.from_date, args.to_date)
+                rows = fn(t, start, args.to_date)
                 if rows:
                     break
             except Exception as e:

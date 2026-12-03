@@ -43,6 +43,9 @@ ATTR_DB = DATABASE_ROOT / "宏观研究体系" / "EAL" / "attribution.db"
 STARRY_HTML = PROJECTS_ROOT / "星空" / "render-archive" / "yuantu-starry-skies-v3-full-inlined.html"
 
 SLOT_KEYS = ("eal", "starry_ne")
+# 上游停更 / 产物过期的显式提示（NOTE-20261202-002 · 2026-12-03）：「无」与「上游没更新」分成两种显示
+EAL_STALE_DAYS = 14      # 宏观发布表最新发布日距数据日超过这么多天 → 「上游已停更」，as_of 填最新发布日
+STARRY_STALE_DAYS = 7    # 星空渲染产物日期比数据日早这么多天及以上 → 加过期提示
 _ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _FNAME_RE = re.compile(r"^daily_integration_(.+)\.json$")
 
@@ -108,8 +111,15 @@ def eal_slot(date_iso: str, db_path: Path = ATTR_DB) -> dict:
                 con.close()
         except sqlite3.Error:
             _mx = None
-        return {"text": "无", "source": src, "as_of": date_iso,
-                "note": f"窗口 {d0.isoformat()}~{d1.isoformat()} 无 macro_* 发布/惊奇记录 · DB 最新发布 {_mx or '未知'}"}
+        _note = f"窗口 {d0.isoformat()}~{d1.isoformat()} 无 macro_* 发布/惊奇记录 · DB 最新发布 {_mx or '未知'}"
+        try:
+            _mx_d = datetime.date.fromisoformat(str(_mx)[:10]) if _mx else None
+        except ValueError:
+            _mx_d = None
+        if _mx_d is not None and (d1 - _mx_d).days > EAL_STALE_DAYS:
+            return {"text": f"上游已停更（最新 {_mx_d.isoformat()}）", "source": src,
+                    "as_of": _mx_d.isoformat(), "note": _note}
+        return {"text": "无", "source": src, "as_of": date_iso, "note": _note}
     parts = []
     for rel, fam, per, fac, z, cs in rows:
         seg = f"{fam} {per}（发布 {rel}）"
@@ -141,9 +151,16 @@ def starry_ne_slot(date_iso: str, html_path: Path = STARRY_HTML) -> dict:
     except Exception as e:
         return {"text": f"无（星空产物解析失败：{type(e).__name__}）", "source": src, "as_of": date_iso}
     hit = [n for n in nodes if isinstance(n, dict) and n.get("signal_emerged_at") == date_iso]
-    prod_asof = datetime.date.fromtimestamp(html_path.stat().st_mtime).isoformat()
+    prod_d = datetime.date.fromtimestamp(html_path.stat().st_mtime)
+    prod_asof = prod_d.isoformat()
+    try:
+        _lag = (datetime.date.fromisoformat(date_iso) - prod_d).days
+    except ValueError:
+        _lag = None
+    stale = _lag is not None and _lag >= STARRY_STALE_DAYS
     if not hit:
-        return {"text": "无", "source": src, "as_of": date_iso,
+        return {"text": (f"渲染产物已过期（{prod_asof}，早于数据日 {_lag} 天）" if stale else "无"),
+                "source": src, "as_of": date_iso,
                 "note": f"渲染产物（{prod_asof}）内无 signal_emerged_at={date_iso} 的信号节点"}
     names = []
     for n in hit:
@@ -151,7 +168,7 @@ def starry_ne_slot(date_iso: str, html_path: Path = STARRY_HTML) -> dict:
         cats = "/".join(n.get("signal_categories") or [])
         names.append(f"{nm}" + (f"〔{cats}〕" if cats else ""))
     return {"text": f"新出现信号 {len(hit)} 个：" + "、".join(names), "source": src, "as_of": date_iso,
-            "note": f"渲染产物日期 {prod_asof}"}
+            "note": f"渲染产物日期 {prod_asof}" + (f" · ⚠ 早于数据日 {_lag} 天，可能已过期" if stale else "")}
 
 
 # ───────────────────────── 组装 / 写回 ─────────────────────────
