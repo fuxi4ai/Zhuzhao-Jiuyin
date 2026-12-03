@@ -3554,19 +3554,51 @@ def render(D):
     _kgu = _kgh.get("kg_updated") or "—"
     if _yts is None or _yts <= 3:
         yt_stale_banner = ""
-    elif _yts > 7:
-        yt_stale_banner = (
-            f'<div style="margin:8px 0 14px;padding:10px 14px;border:1.5px solid #c0392b;border-radius:10px;'
-            f'background:rgba(192,57,43,.07);color:#c0392b;font-weight:700">'
-            f'⚠ 渊图信号源已停更 {_yts} 天（最新信号日 {_ytm}）——本栏及 P0·GAP 卡为冷冻快照、非当日情报；请核渊图采集链路（KG _health 戳）。</div>')
     else:
-        _kg_note = (f"KG 图谱链路健康（最新图 {_kgu}）——信号层为事件驱动低频，本栏为最近信号快照。"
-                    if _kgh.get("health_overall") == "ok" and _kgu != "—"
-                    else f"KG 健康戳未确认（图谱 {_kgu}）——请留意信号层与 KG 链路两侧。")
+        # 2026-12-03 Doctor 令：横幅美化；并排给「最新信号日」与「最新图谱更新日」，用来分辨是没信号还是图谱没更新；
+        # 删去「本栏及 P0·GAP 卡为冷冻快照…请核采集链路」尾句。>7 天红、4-7 天黄（分档沿用 NOTE-20260914-002）
+        _red = _yts > 7
+        _kgok = _kgh.get("health_overall") == "ok"
+        if _kgu != "—" and _ytm != "—" and _kgu > _ytm:
+            _verdict = "图谱有更新 · 无新信号"
+        elif _kgu != "—" and _ytm != "—":
+            _verdict = "图谱同样未更新"
+        else:
+            _verdict = "图谱更新日未知"
+        _kgtip = (f"图谱更新日＝渊图 canonical 图谱文件修改日；健康戳 {_kgh.get('health_overall') or '—'}"
+                  f"（{_kgh.get('health_stamped') or '—'}）· 查于 {_kgh.get('checked_at') or '—'}")
         yt_stale_banner = (
-            f'<div style="margin:8px 0 14px;padding:10px 14px;border:1.5px solid #e0a53a;border-radius:10px;'
-            f'background:rgba(224,165,58,.08);color:#8a6d1f;font-weight:700">'
-            f'⚠ 渊图市场信号 {_yts} 天无新标注（最新信号日 {_ytm}）——{_kg_note}</div>')
+            '<style>.yts{display:flex;align-items:stretch;margin:8px 0 14px;background:var(--card);'
+            'border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 24px rgba(20,20,19,.05);overflow:hidden}'
+            '.yts-k{flex:none;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:12px 20px;'
+            'border-left:4px solid var(--yts-c);background:var(--yts-bg)}'
+            '.yts-t{font-size:11px;font-weight:600;letter-spacing:.5px;color:var(--yts-c)}'
+            '.yts-n{font-family:var(--num);font-size:24px;font-weight:700;line-height:1.1;color:var(--yts-c);'
+            'font-variant-numeric:tabular-nums}.yts-n small{font-family:var(--zh);font-size:12px;font-weight:600;margin-left:3px}'
+            '.yts-d{display:flex;flex:1;min-width:0}'
+            '.yts-i{flex:1;min-width:0;padding:12px 20px;border-left:1px solid var(--line);display:flex;flex-direction:column;justify-content:center;gap:3px}'
+            '.yts-l{font-size:11px;font-weight:600;color:var(--sub);letter-spacing:.3px}'
+            '.yts-l .dot{width:5px;height:5px;border-radius:50%;background:var(--gold);display:inline-block;margin-right:6px;vertical-align:2px}'
+            '.yts-v{font-family:var(--num);font-size:17px;font-weight:700;color:var(--tx);font-variant-numeric:tabular-nums}'
+            '.yts-v.na{color:var(--sub)}'
+            '.yts-j{flex:none;align-self:center;margin:0 18px;font-size:11px;font-weight:600;border-radius:999px;'
+            'padding:2px 10px;color:var(--sub);border:1px solid var(--line);white-space:nowrap}'
+            '.yts-j.up{color:var(--grn);border-color:rgba(47,125,99,.35);background:rgba(47,125,99,.06)}'
+            '.yts-s{font-size:10.5px;color:var(--sub);font-weight:400}'
+            '@media (max-width:640px){.yts{flex-wrap:wrap}.yts-k{flex:1 1 100%}.yts-j{margin:10px 18px}}</style>'
+            f'<div class="yts" style="--yts-c:{"#c0392b" if _red else "#8a6d1f"};'
+            f'--yts-bg:{"rgba(192,57,43,.06)" if _red else "rgba(224,165,58,.08)"}" role="status">'
+            f'<div class="yts-k"><span class="yts-t">⚠ 渊图信号{"停更" if _red else "无新标注"}</span>'
+            f'<span class="yts-n">{_yts}<small>天</small></span></div>'
+            '<div class="yts-d">'
+            f'<div class="yts-i"><span class="yts-l"><span class="dot"></span>最新信号日</span>'
+            f'<span class="yts-v{" na" if _ytm == "—" else ""}">{_ytm}</span></div>'
+            f'<div class="yts-i" title="{_kgtip}"><span class="yts-l"><span class="dot"></span>最新图谱更新日</span>'
+            f'<span class="yts-v{" na" if _kgu == "—" else ""}">{_kgu}</span>'
+            + ('' if _kgok or _kgu == "—" else '<span class="yts-s">健康戳未确认</span>')
+            + '</div></div>'
+            f'<span class="yts-j{" up" if _verdict.startswith("图谱有更新") else ""}">{_verdict}</span>'
+            '</div>')
 
     css = (CSS_WARM
            .replace("__FONT_FACE__", _font_face())
