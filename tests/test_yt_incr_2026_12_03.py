@@ -88,6 +88,19 @@ class YtIncr(unittest.TestCase):
         r = self._run([_node(1, name="算力")], px=_px(drop=g.THEME_ETF[AI][0]))
         self.assertIsNone(r["items"][0]["r5"])
 
+    def test_publish_date_from_raw_file_not_ingest_date(self):
+        src = lambda **k: [dict({"reference": "r", "confidence_level": "C1"}, **k)]
+        r = self._run([
+            _node(1, data_sources=src(file="2026.11.25-某研究：标题.md", data_vintage="2026-11-20")),
+            _node(2, data_sources=src(data_vintage="2026-11-28")),
+            _node(3, data_sources=src()),
+        ])
+        by = {i["id"]: i for i in r["items"]}
+        self.assertEqual((by["n1"]["pub"], by["n1"]["pub_src"]), ("2026-11-25", "原文文件名"))
+        self.assertEqual((by["n2"]["pub"], by["n2"]["pub_src"]), ("2026-11-28", "来源的信息日字段"))
+        self.assertEqual(by["n3"]["pub"], "")          # 没有原文日期就留空，不拿入图日 2026-12-01 顶替
+        self.assertEqual([i["id"] for i in r["items"]], ["n2", "n1", "n3"])   # 按发布时间从新到旧
+
     def test_unmapped_has_no_return(self):
         r = self._run([_node(1, name="无关名称")])
         self.assertEqual((r["items"][0]["short"], r["items"][0]["r5"]), ("未映射", None))

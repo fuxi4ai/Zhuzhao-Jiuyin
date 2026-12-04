@@ -652,13 +652,21 @@ def gather_yt_incr(rc, px, dates, data_day):
           try:
               ds = [d for d in (n.get("data_sources") or []) if isinstance(d, dict)]
               vint = max((str(d.get("data_vintage"))[:10] for d in ds if d.get("data_vintage")), default="")
+              # 信息发布时间＝渊图原文（raw 文章）的发布日，不是入图日：先取来源文件名开头的 YYYY.MM.DD，
+              # 取不到再退到 data_vintage 字段；多来源取最新一篇；都没有＝空，不拿入图日顶替
+              _fd = []
+              for d in ds:
+                  _m = re.match(r"(\d{4})[.\-](\d{2})[.\-](\d{2})", str(d.get("file") or ""))
+                  if _m:
+                      _fd.append("-".join(_m.groups()))
+              pub, pub_src = (max(_fd), "原文文件名") if _fd else ((vint, "来源的信息日字段") if vint else ("", ""))
               d0 = ds[0] if ds else {}
               kw = (n.get("name") or "") + " " + " ".join(a for a in (n.get("aliases") or []) if isinstance(a, str))
               theme, tier = _incr_theme(kw, n.get("description") or "", " ".join(nbr.get(n["id"], [])), pairs, kw_only)
               v5 = r5.get(theme) if theme else None
               items.append(dict(
                   id=n["id"], name=n.get("name") or n["id"], trend=(n.get("trend") or "").strip()[:2], pol=_pol(n),
-                  created=str(n["created_at"])[:10], vintage=vint, desc=n.get("description") or "",
+                  created=str(n["created_at"])[:10], vintage=vint, pub=pub, pub_src=pub_src, desc=n.get("description") or "",
                   ref=d0.get("reference") or "", clv=d0.get("confidence_level") or "",
                   prio=n.get("priority") or "", theme=theme or "", short=(theme or "未映射").split("/")[0], tier=tier,
                   r5=(round(v5, 2) if v5 is not None else None),
@@ -668,8 +676,8 @@ def gather_yt_incr(rc, px, dates, data_day):
         # 同一入图日内：信息日新的在前、优先级高的在前、强趋势在前（稳定排序，分步）
         items.sort(key=lambda x: (len(x["trend"]) < 2))
         items.sort(key=lambda x: _PRI.get(x["prio"], 3))
-        items.sort(key=lambda x: x["vintage"], reverse=True)
         items.sort(key=lambda x: x["created"], reverse=True)
+        items.sort(key=lambda x: x["pub"], reverse=True)   # 主序＝信息发布时间新的在前（2026-12-03 Doctor 令）
         secs = {}
         for it in items:
             s = secs.setdefault(it["short"], dict(short=it["short"], theme=it["theme"], up=0, dn=0,
@@ -3584,6 +3592,35 @@ def risk_radar_section(D, grade_chunk="", fomc_chunk=""):
 </details>"""
 
 
+# ERR-20261203-002（2026-12-04 · Doctor 问答板 5A）：云端 VM 的 TMPDIR 所在盘满时，SQLite 临时排序文件写不下，
+# 级别读数子进程报 database or disk is full。子进程未设 SQLITE_TMPDIR 且 TMPDIR 所在盘剩余低于阈值时，
+# 改让 SQLite 用 /tmp（仅当 /tmp 可写）；空间够时环境原样不动。
+SQLITE_TMP_MIN_FREE = 512 * 1024 * 1024   # 512 MiB
+
+
+def _sqlite_tmpdir_env(env):
+    """返回给级别读数子进程的 env：需要兜底时返回带 SQLITE_TMPDIR=/tmp 的副本，否则原样返回传入值（可为 None）。"""
+    import tempfile
+    base = _os.environ if env is None else env
+    if base.get("SQLITE_TMPDIR"):
+        return env
+    tmp = base.get("TMPDIR") or tempfile.gettempdir()
+    try:
+        free = shutil.disk_usage(tmp).free
+    except OSError:
+        return env
+    if free >= SQLITE_TMP_MIN_FREE:
+        return env
+    if not (_os.path.isdir("/tmp") and _os.access("/tmp", _os.W_OK | _os.X_OK)):
+        return env
+    out = dict(base)
+    out["SQLITE_TMPDIR"] = "/tmp"
+    print(f"[grade_section] TMPDIR 所在盘剩余 {free // (1024 * 1024)}MB < "
+          f"{SQLITE_TMP_MIN_FREE // (1024 * 1024)}MB（{tmp}），级别读数子进程改用 SQLITE_TMPDIR=/tmp",
+          file=_sys.stderr)
+    return out
+
+
 def grade_section(D):
     """「回调级别读数」一行（同期层，姊妹于五因先行层。PRD 2026-07-18 日报接入回调级别读数）。
     subprocess 调剑酒青丘 adjustment_grade.py --json；先 --update（增量补指数,幂等），
@@ -3597,6 +3634,7 @@ def grade_section(D):
     _errs = []
     _variants = (["--json"],) if NO_SIDE_EFFECTS else (["--update", "--json"], ["--json"])
     _env = dict(_os.environ, PYTHONDONTWRITEBYTECODE="1") if NO_SIDE_EFFECTS else None
+    _env = _sqlite_tmpdir_env(_env)   # ERR-20261203-002：TMPDIR 盘满时 SQLite 临时文件改落 /tmp
     for args in _variants:
         try:
             r = subprocess.run([_sys.executable, str(tool)] + args,
@@ -4021,10 +4059,11 @@ def render(D):
         'display:flex;align-items:baseline;gap:8px}'
         '.gi-ch b{font-family:var(--num);font-size:15px;color:var(--tx);letter-spacing:0}'
         '.gi-list{max-height:266px;overflow-y:auto}'
-        '.gi-r{display:grid;grid-template-columns:4.4em minmax(0,1fr) 1.6em 4.6em;gap:9px;align-items:center;'
+        '.gi-r{display:grid;grid-template-columns:4.4em minmax(0,1fr) 2.9em 1.6em 4.6em;gap:9px;align-items:center;'
         'padding:7px 7px;border-radius:8px;cursor:pointer;font-size:12.5px;transition:background .15s}'
         '.gi-r:hover{background:rgba(27,54,93,.05)}'
         '.gi-r:focus-visible,.gx-xr:focus-visible{outline:2px solid rgba(27,54,93,.35);outline-offset:-2px}'
+        '.gi-d{font-size:10.5px;color:var(--sub);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}'
         '.gi-t{font-size:11px;text-align:center;letter-spacing:-1px}'
         '.gi-p{text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums;font-size:12px}'
         '.gi-none{font-size:12px;color:var(--sub);padding:8px 7px}'
@@ -4076,17 +4115,20 @@ def render(D):
                     _sec = '<span class="desc">未映射到有行情锚的板块，不给涨跌幅</span>'
                 _src = "（".join(x for x in (_e(it["ref"]) or "—", f'可信度 {_e(it["clv"])}）' if it["clv"] else "") if x)
                 tmpl = (f'<template id="{gid}"><div class="modal-title" style="--sc:{sc}">{_e(it["name"])}'
-                        f'<span class="sub">{zh} {it["trend"]} ｜ 入图 {it["created"]}'
-                        f'{" ｜ 信息日 " + it["vintage"] if it["vintage"] else ""}</span></div>'
+                        f'<span class="sub">{zh} {it["trend"]} ｜ 信息发布 {it["pub"] or "未知"} ｜ 入图 {it["created"]}</span></div>'
+                        f'<div><span class="dk">信息发布时间</span><span class="tag">{it["pub"] or "未知"}</span>'
+                        f'<span class="desc">{("取自" + it["pub_src"]) if it["pub"] else "来源未带原文日期"}；入图 {it["created"]}</span></div>'
                         f'<div><span class="dk">内容</span><span class="desc">{_e(it["desc"]) or "—"}</span></div>'
                         f'<div><span class="dk">对应板块</span>{_sec}</div>'
                         f'<div><span class="dk">来源</span><span class="desc">{_src}</span></div>'
                         f'<div><span class="dk">图谱节点</span><span class="sub">{_e(it["id"])}</span></div></template>')
                 rows += (f'<div class="gi-r" style="--sc:{sc}" onclick="openModal(\'{gid}\')"{_GX_KEY}>'
                          f'<span class="gx-xt"><i></i>{_e(it["short"])}</span><span class="gx-xk">{_e(it["name"])}</span>'
+                         f'<span class="gi-d" title="信息发布时间 {it["pub"] or "未知"}（原文发布日，非入图日）">{it["pub"][5:] or "—"}</span>'
                          f'<span class="gi-t {pol}">{it["trend"]}</span><span class="gi-p">{_gi_pct(it["r5"])}</span>{tmpl}</div>')
             _n = yi["n_up"] if pol == "up" else yi["n_dn"]
-            cols_html += (f'<div class="gi-col"><div class="gi-ch">{zh}<b>{_n}</b>条</div>'
+            cols_html += (f'<div class="gi-col"><div class="gi-ch">{zh}<b>{_n}</b>条<span style="margin-left:auto;font-weight:400;letter-spacing:0;font-size:10px">'
+                          f'发布时间 · 趋势 · 板块近 5 日</span></div>'
                           f'<div class="gi-list">{rows or f"""<div class="gi-none">窗口内无新入图的{zh}标注</div>"""}</div></div>')
         if not _items:
             _bdg = f'近 {_INCR_WINDOW_DAYS} 日无新入图'
@@ -4159,7 +4201,8 @@ def render(D):
     _hl = (f' · 健康戳 {_kgh.get("health_overall") or "—"}' if _kgh else "")
     _lk = (f' · <span class="gi-lk" onclick="openModal(\'giinf\')"{_GX_KEY}>在途买入信号 {len(_inf)} 条 ›</span>' if _inf else "")
     prio_html += (f'<div class="gi-foot">渊图 · 买入信号最新标注日 {_ytm}{_age} · 图谱更新日 {_kgu}{_hl}{_lk}'
-                  f' ｜ 利好/利空取图谱节点的趋势标注（↑＝利好、↓＝利空），按入图日取近 {_INCR_WINDOW_DAYS} 日'
+                  f' ｜ 利好/利空取图谱节点的趋势标注（↑＝利好、↓＝利空），按入图日取近 {_INCR_WINDOW_DAYS} 日；'
+                  f'列表里的日期＝信息发布时间（原文发布日），按它从新到旧排'
                   f'{("；跳过畸形节点 " + str(yi.get("skipped")) + " 个") if yi.get("skipped") else ""}</div>{_inf_tpl}')
 
     # ── 渊图信号卡 / 兑现度卡 配对（按产业信号时间分组）──
