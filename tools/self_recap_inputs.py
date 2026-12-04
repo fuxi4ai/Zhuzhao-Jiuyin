@@ -19,7 +19,7 @@ from pathlib import Path
 import config
 
 _sys.path.insert(0, str(config.PROJECT_ROOT / "scripts"))
-from fetch_theme_etf import THEME_ETF, BENCHMARK
+from fetch_theme_etf import THEME_ETF, BENCHMARK, THEMES_ALL, THEME_STOCK, load_stock_px
 from fetch_us_anchor import THEME_US, BENCHMARK_US
 
 # V.V. 的输入工具。沙箱里挂载路径不同，可用环境变量 ZZJY_VV_TOOL 覆盖。
@@ -117,6 +117,9 @@ def local_block(market_db, date=None):
                 "SELECT etf_code, trade_date, pct_chg FROM theme_etf_daily WHERE trade_date<=? ORDER BY trade_date",
                 (date,)):
             etf.setdefault(code, {})[d] = p
+        # 个股篮子主线（半导体设备等）的成份日收益并入同一张表，口径同为百分数；读不到就留缺、不填 0
+        for code, ser in load_stock_px(conn, date_cap=date).items():
+            etf.setdefault(code, {}).update(ser)
         bench = etf.get(BENCHMARK, {})
         for d in (d20 or [date]):
             if bench.get(d) is None:
@@ -141,7 +144,8 @@ def local_block(market_db, date=None):
                     gaps.append(f"us_anchor_daily:{BENCHMARK_US}:{d}:missing")
 
         themes = []
-        for name, codes in THEME_ETF.items():
+        for name, codes in THEMES_ALL.items():
+            tbl = "stock_daily" if name in THEME_STOCK else "theme_etf_daily"
             vals = {}
             for label, days in (("e5", d5), ("e20", d20)):
                 per = []
@@ -150,17 +154,17 @@ def local_block(market_db, date=None):
                     per.append(v)
                     if v is None:
                         why = f"{c}:{','.join(miss)}" if miss else "no_window"
-                        gaps.append(f"theme_etf_daily:{name}:{date}:excess_unavailable:{label}:{why}")
+                        gaps.append(f"{tbl}:{name}:{date}:excess_unavailable:{label}:{why}")
                 vals[label] = _basket(per)
             day = {c: etf.get(c, {}).get(date) for c in codes}
             for c, v in day.items():
                 if v is None:
-                    gaps.append(f"theme_etf_daily:{name}:{date}:pct_chg_unavailable:{c}")
+                    gaps.append(f"{tbl}:{name}:{date}:pct_chg_unavailable:{c}")
             item = {"theme": name, "etf_codes": codes,
                     "e5": vals["e5"], "e20": vals["e20"],
                     "pct_chg": _basket(list(day.values())),      # 与 e5、e20 同一口径：成员等权
                     "pct_chg_members": day,
-                    "source": f"market_data.db:theme_etf_daily:{'+'.join(codes)}:{date}"}
+                    "source": f"market_data.db:{tbl}:{'+'.join(codes)}:{date}"}
             a = THEME_US.get(name)
             if a:
                 tk, kind = a[0], a[1]

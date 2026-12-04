@@ -49,6 +49,41 @@ THEME_ETF = {
 }
 BENCHMARK = "510300.SH"   # 沪深300ETF（超额基准）
 
+# ── 主线 → 个股篮子（无合适 ETF 的主线；行情取 stock_daily，等权，按当日可用只数降级）──
+# 与 THEME_ETF 分开放：all_codes() 只拉 ETF，个股行情由行情库编排器负责，本脚本不取。
+# 半导体设备（Doctor 2026-12-03 裁）：前道、后道、封装及晶圆制造的设备厂商，不含材料商。
+#   市面无纯设备 ETF（「半导体设备 ETF」跟踪的指数含约三成材料与电子化学品），故自建篮子。
+#   成份与口径见 brain/烛照九阴/architecture/决策记录.md 2026-12-03 条；芯碁微装为 Doctor 点名例外。
+THEME_STOCK = {
+    "半导体设备": ["002371.SZ", "688012.SH", "688072.SH", "688120.SH", "688082.SH",   # 北方华创 中微公司 拓荆科技 华海清科 盛美上海
+                  "688037.SH", "688361.SH", "300604.SZ", "301629.SZ", "688630.SH"],  # 芯源微 中科飞测 长川科技 矽电股份 芯碁微装
+}
+# 全部「一等」主线（ETF 锚 + 个股篮子锚），展示与取数用；键不得重名
+assert not (set(THEME_ETF) & set(THEME_STOCK)), "THEME_ETF 与 THEME_STOCK 键重名"
+THEMES_ALL = {**THEME_ETF, **THEME_STOCK}
+
+
+def load_stock_px(md, scale=1.0, date_cap=None):
+    """读 THEME_STOCK 全部成份的日收益 → {ts_code: {trade_date: pct_chg*scale}}。
+    scale=0.01 得小数口径（与各消费方把 theme_etf_daily.pct_chg 除以 100 的做法一致）。
+    读不到（表缺、库不可读）返回空 dict，由调用方按缺数处理，不填 0。"""
+    codes = sorted({c for cs in THEME_STOCK.values() for c in cs})
+    out = {}
+    if not codes:
+        return out
+    q = ("SELECT trade_date, ts_code, pct_chg FROM stock_daily WHERE ts_code IN (%s) "
+         "AND pct_chg IS NOT NULL" % ",".join("?" * len(codes)))
+    args = list(codes)
+    if date_cap:
+        q += " AND trade_date<=?"
+        args.append(date_cap)
+    try:
+        for d, c, p in md.execute(q + " ORDER BY trade_date", args):
+            out.setdefault(c, {})[d] = p * scale
+    except Exception:
+        return {}
+    return out
+
 def all_codes():
     s = set([BENCHMARK])
     for v in THEME_ETF.values():

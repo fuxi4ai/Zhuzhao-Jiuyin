@@ -352,8 +352,8 @@ def main():
     try:
         import config
         _sys.path.insert(0, str(config.PROJECT_ROOT / "scripts"))
-        from fetch_theme_etf import THEME_ETF
-        themes = set(THEME_ETF)
+        from fetch_theme_etf import THEMES_ALL
+        themes = set(THEMES_ALL)   # ETF 主线 + 个股篮子主线（半导体设备等）
     except Exception as e:  # 主线词表取不到就不查这一项，但要说出来
         print(f"提示：主线词表未加载（{e}），theme 字段未校验")
     errs = validate(doc, themes, a.records.parent / "inputs.json")

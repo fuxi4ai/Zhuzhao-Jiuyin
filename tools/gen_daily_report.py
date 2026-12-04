@@ -38,7 +38,19 @@ logger = get_logger(__name__)
 NO_SIDE_EFFECTS = False
 
 _sys.path.insert(0, str(config.PROJECT_ROOT / "scripts"))
-from fetch_theme_etf import THEME_ETF, BENCHMARK
+from fetch_theme_etf import THEME_ETF, BENCHMARK, THEMES_ALL, THEME_STOCK, load_stock_px
+
+# 板块展示短名：默认取主题键斜杠前第一段；个别主题另起展示名（只改显示，不动主题键与库内存量）。
+# 2026-12-03 Doctor 裁：设备厂商单列为「半导体设备」后，原半导体主线承接芯片与材料信号，展示名随之区分。
+THEME_SHORT_OVERRIDE = {"半导体/芯片/半导体材料": "芯片与材料"}
+
+
+def theme_short(theme, default=""):
+    """主题键 → 页面展示短名。theme 为空返回 default。"""
+    if not theme:
+        return default
+    return THEME_SHORT_OVERRIDE.get(theme, theme.split("/")[0])
+
 from fetch_us_anchor import THEME_US, BENCHMARK_US
 
 OUT_DIR = config.REPORT_DIR
@@ -643,7 +655,7 @@ def gather_yt_incr(rc, px, dates, data_day):
                 v *= 1 + sum(vv) / len(vv)
             return (v - 1) * 100
         b5 = _r5([BENCHMARK])
-        r5 = {t: _r5(cs) for t, cs in THEME_ETF.items()}
+        r5 = {t: _r5(cs) for t, cs in THEMES_ALL.items()}
 
         _PRI = {"high": 0, "medium": 1, "low": 2}
         items = []
@@ -668,7 +680,7 @@ def gather_yt_incr(rc, px, dates, data_day):
                   id=n["id"], name=n.get("name") or n["id"], trend=(n.get("trend") or "").strip()[:2], pol=_pol(n),
                   created=str(n["created_at"])[:10], vintage=vint, pub=pub, pub_src=pub_src, desc=n.get("description") or "",
                   ref=d0.get("reference") or "", clv=d0.get("confidence_level") or "",
-                  prio=n.get("priority") or "", theme=theme or "", short=(theme or "未映射").split("/")[0], tier=tier,
+                  prio=n.get("priority") or "", theme=theme or "", short=theme_short(theme, "未映射"), tier=tier,
                   r5=(round(v5, 2) if v5 is not None else None),
                   ex5=(round(v5 - b5, 2) if v5 is not None and b5 is not None else None)))
           except Exception:
@@ -704,6 +716,10 @@ def gather(date_cap=None):
     for d, c, p in md.execute("SELECT trade_date, etf_code, pct_chg FROM theme_etf_daily "
                               "WHERE pct_chg IS NOT NULL ORDER BY trade_date"):
         px[c][d] = p / 100
+    # 个股篮子主线（半导体设备等）：成份日收益并入同一 px，之后各处按 THEMES_ALL 等权取均值；
+    # 读不到则该主线各处显示缺数，不填 0（2026-12-03）
+    for _c, _ser in load_stock_px(md, scale=0.01).items():
+        px[_c].update(_ser)
     dates = sorted(px[BENCHMARK])
     if date_cap:
         dates = [d for d in dates if d <= date_cap]
@@ -716,7 +732,7 @@ def gather(date_cap=None):
     D["trade_cal"] = load_trade_cal(md, data_day)
 
     def theme_ex(theme):
-        cs = THEME_ETF[theme]
+        cs = THEMES_ALL[theme]
         out = {}
         for d in dates:
             vals = [px[c][d] for c in cs if d in px[c]]
@@ -909,7 +925,7 @@ def gather(date_cap=None):
         if b is None:
             return 0
         k = 0
-        for t in THEME_ETF:
+        for t in THEME_ETF:   # 容量宽度只数 ETF 主线：阈值按这组主线标定，个股篮子主线不计入（2026-12-03）
             vals = [px[c][d] for c in THEME_ETF[t] if d in px[c]]
             if vals and (sum(vals) / len(vals) - b) > 0.005:
                 k += 1
@@ -1034,7 +1050,7 @@ def gather(date_cap=None):
         return [round((cum_lt(iso(d)) - base) * 100, 2) for d in win]
 
     themes = []
-    for t in THEME_ETF:
+    for t in THEMES_ALL:
         ex = theme_ex(t)
         ds = [d for d in dates if d in ex]
         spark = []
@@ -1046,7 +1062,7 @@ def gather(date_cap=None):
         win = ds[-20:]
         abs_sp, bench_sp, ca, cb = [], [], 0.0, 0.0
         for d in win:
-            vv = [px[c][d] for c in THEME_ETF[t] if d in px[c]]
+            vv = [px[c][d] for c in THEMES_ALL[t] if d in px[c]]
             ca += (sum(vv) / len(vv)) if vv else 0.0
             cb += IDX.get(d, 0.0)   # 大盘线=沪深300指数累计（价格指数口径，与快照同源）
             abs_sp.append(round(ca * 100, 2))
@@ -1064,7 +1080,7 @@ def gather(date_cap=None):
                                  "AND gap_status='closing' ORDER BY date DESC LIMIT 1",
                                  (t,)).fetchone()
         themes.append({
-            "name": t, "short": t.split("/")[0], "e5": round(e5, 1), "e20": round(e20, 1),
+            "name": t, "short": theme_short(t), "e5": round(e5, 1), "e20": round(e20, 1),
             "e60": round(e60, 1), "spark": spark, "sig": sigc,
             "abs_spark": abs_sp, "bench_spark": bench_sp, "us_spark": us_sp,
             "desc": latest_desc[0] if latest_desc else "",
@@ -1091,8 +1107,8 @@ def gather(date_cap=None):
         day_amt = amt_all.get(d)
         day_cap = round(kcap(day_amt)) if day_amt else None
         lines = []
-        for name in THEME_ETF:
-            cs = THEME_ETF[name]
+        for name in THEMES_ALL:
+            cs = THEMES_ALL[name]
             vals = [px[c][d] for c in cs if d in px[c]]
             if not vals or d not in px[BENCHMARK]:
                 continue
@@ -1120,9 +1136,9 @@ def gather(date_cap=None):
                     "WHERE etf_anchor=? AND date<=? ORDER BY date DESC LIMIT 1",
                     (name, iso(d))).fetchone()
                 lines.append({
-                    "name": name, "short": name.split("/")[0],
+                    "name": name, "short": theme_short(name),
                     "day_pct": round(day_pct, 2), "excess": round(excess, 2),
-                    "etf": " / ".join(cs), "e20": t["e20"], "spark": t["spark"],
+                    "etf": " / ".join(cs), "etf_label": ("成份股（等权）" if name in THEME_STOCK else "ETF"), "e20": t["e20"], "spark": t["spark"],
                     "abs_spark": t["abs_spark"], "bench_spark": t["bench_spark"],
                     "us_spark": t["us_spark"],
                     "us": t["us"], "desc": t["desc"],
@@ -1142,7 +1158,7 @@ def gather(date_cap=None):
         "FROM industry_signals WHERE date>=? AND etf_anchor!='' "
         "AND (info_gap_level>=3 OR gap_status IN ('open','closing')) "
         "ORDER BY date DESC, info_gap_level DESC, gap_raw DESC", (cutoff,)).fetchall()
-    D["signals"] = [dict(date=r[0], theme=(r[1] or "").split("/")[0], kw=r[2],
+    D["signals"] = [dict(date=r[0], theme=theme_short(r[1]), kw=r[2],
                          lvl=r[3], status=r[4], desc=r[5], conf=r[6]) for r in sigs]
 
     # ── GAP 信号栏主源：渊图信号 × 行情兑现 ──
@@ -1167,7 +1183,7 @@ def gather(date_cap=None):
             sigs_d.append(dict(
                 chain=r[0] or r[1], node=r[1], stype=r[2] or "", conf=r[3],
                 bene=r[4] or "", bene_detail=r[10] or "", echo=bool(r[5]), status=status,
-                desc=desc, theme=(r[8] or "").split("/")[0],
+                desc=desc, theme=theme_short(r[8]),
                 period=stable_period_note(r[2] or "", sd, data_day, dates),
                 fulfill=fulfill_of(status, desc, r[9])))
         ytdays.append({"date": sd, "sigs": sigs_d})
@@ -1380,7 +1396,7 @@ def gather(date_cap=None):
         inflight.append(dict(
             date=r[0], chain=chain, node=r[2], stype=r[3] or "", conf=r[4] or 0,
             bene=r[5] or "", echo=bool(r[6]), status=status, desc=desc,
-            theme=(r[9] or "").split("/")[0], lag=lag, trend_lag=trend_lag,
+            theme=theme_short(r[9]), lag=lag, trend_lag=trend_lag,
             date_realized=r[11] or "", direction=r[12] or "多", flip_date=r[13] or "",
             bene_detail=r[14] or "",
             plv=r[15] or "—", relit=r[16] or 0,
@@ -1400,7 +1416,7 @@ def gather(date_cap=None):
         "AND (info_gap_level>=3 OR gap_status IN ('open','closing')) "
         "ORDER BY info_gap_level DESC, gap_raw DESC", (sd,)).fetchall() if sd else []
     D["sigdays"] = [{"date": (sd or ""), "sigs": [dict(
-        theme=(r[0] or "").split("/")[0], theme_full=r[0], kw=r[1], lvl=r[2],
+        theme=theme_short(r[0]), theme_full=r[0], kw=r[1], lvl=r[2],
         status=r[3], desc=(r[4] or "").replace("发现", "出现"), content=r[5] or "", conf=r[6] or "")
         for r in rows]}]
 
@@ -1556,7 +1572,7 @@ def gather(date_cap=None):
 
 # ───────────────────────── HTML 渲染 ─────────────────────────
 THEME_COLOR = {  # 星云色（按资金族近似）
-    "光模块": "#4fc3f7", "AI算力": "#5b8cff", "半导体": "#7c6cff", "消费电子": "#9b7bff",
+    "光模块": "#4fc3f7", "AI算力": "#5b8cff", "半导体": "#7c6cff", "芯片与材料": "#7c6cff", "半导体设备": "#8f7cf0", "消费电子": "#9b7bff",
     "AI软件": "#6fd3e7", "机器人": "#ff8a5b", "商业航天": "#c06cff", "军工": "#b35bff",
     "新能源电池": "#3ddc97", "光伏": "#69d88a", "电力": "#5bd0c0",
     "创新药": "#ff6b9d", "白酒": "#e89b6b", "券商": "#d4a25c",
@@ -3935,7 +3951,7 @@ def render(D):
 <template id="{cid}"><div class="modal-title" style="--sc:{sc}">{L["short"]}
    <span class="mc-pct">{pct_span(L["day_pct"])}</span>
    <span class="sub">{iso(day["date"])} ｜ 超额 {pct_span(L["excess"], "pp")}</span></div>
-  <div><span class="dk">ETF</span>{L["etf"]}</div>
+  <div><span class="dk">{L.get("etf_label", "ETF")}</span>{L["etf"]}</div>
   <div><span class="dk">美股映射</span>{us_html_of(L["us"])}</div>
   <div><span class="dk">龙头公司</span>{leaders} <span class="sub">（近月信号标的，括号=龙鱼分）</span></div>
   <div><span class="dk">产业逻辑</span><span class="desc">{L["logic"]}</span></div>

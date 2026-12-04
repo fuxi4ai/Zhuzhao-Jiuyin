@@ -15,6 +15,8 @@
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "scripts"))
+from fetch_theme_etf import THEME_STOCK as _THEME_STOCK   # 个股篮子主线成份（单一真源）
 
 BENCHMARK = "510300.SH"
 
@@ -22,6 +24,8 @@ BENCHMARK = "510300.SH"
 THEME_ETF = {
     "光通信":   ["515880.SH"], "光模块": ["515880.SH"], "CPO": ["515880.SH"], "光纤": ["515880.SH"],
     "半导体":   ["159995.SZ"], "芯片": ["159995.SZ"], "半导体材料": ["159995.SZ"],
+    # 半导体设备＝个股篮子（成份单一真源 fetch_theme_etf.THEME_STOCK；行情取 stock_daily，见 load_series）
+    "半导体设备": list(_THEME_STOCK["半导体设备"]),
     "机器人":   ["562500.SH"],
     "光伏":     ["515790.SH"],
     "新能源电池": ["159566.SZ"], "锂电": ["159566.SZ"], "储能": ["159566.SZ"], "固态电池": ["159566.SZ"],
@@ -96,6 +100,17 @@ def load_series(conn_market, codes):
     for td, code, pct in conn_market.execute(q, codes):
         d = td if "-" in str(td) else f"{td[:4]}-{td[4:6]}-{td[6:]}"
         out.setdefault(code, {})[d] = pct
+    # 个股篮子成份不在 theme_etf_daily 里，从 stock_daily 补读（同为百分数口径）；读不到就留缺
+    miss = [c for c in codes if c not in out]
+    if miss:
+        q2 = "SELECT trade_date, ts_code, pct_chg FROM stock_daily WHERE pct_chg IS NOT NULL AND ts_code IN (%s)" % \
+            ",".join("?" * len(miss))
+        try:
+            for td, code, pct in conn_market.execute(q2, miss):
+                d = td if "-" in str(td) else f"{td[:4]}-{td[4:6]}-{td[6:]}"
+                out.setdefault(code, {})[d] = pct
+        except Exception:
+            pass
     return out
 
 
