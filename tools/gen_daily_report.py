@@ -548,6 +548,144 @@ def fulfill_of(status, desc, excess_cum=None):
     return dict(v="待跟踪", d="暂无口径", w=8, sent="兑现口径待补。")
 
 
+# ── 渊图边际增量（2026-12-03 Doctor 令：三栏全面改版）──────────────────────────
+#   口径：渊图图谱里「新入图」（created_at 落在数据日前 7 个日历日内）且带趋势标注的节点；
+#   ↑↑/↑＝利好，↓/↓↓＝利空。近 7 日没有则退到最近一批并明示。只读图谱文件，不写任何库。
+#   板块映射：先用兑现引擎同一张别名表（closure_engine.load_alias），同长度平手时取名称里含该词的板块
+#   （别名表里「算力」同时挂在光模块与 AI 算力下，引擎按排序先到先得会落到光模块）；再用下面的展示补充词；
+#   再退到说明文字、一跳邻居名称；都不中＝未映射，不给涨跌幅。
+#   板块涨跌幅＝该板块 ETF 篮子近 5 个交易日复合收益（pct_chg 口径，与全页行情同源），另给对沪深300ETF 的超额。
+_INCR_WINDOW_DAYS = 7
+_INCR_HINTS = {
+    "光模块/CPO/光通信/光纤": ["中际旭创", "新易盛", "天孚通信"],
+    "AI算力/AI硬件/科技硬件": ["AIDC", "IDC", "智算", "超节点", "整机柜", "高速线", "连接器"],
+    "半导体/芯片/半导体材料": ["CoPoS", "先进封装"],
+}
+
+
+def _incr_pick(text, pairs, skip=()):
+    hits = [(a, t) for a, t, _ in pairs if t and a and t not in skip and a in text]
+    if not hits:
+        return None
+    top_len = max(len(a) for a, _ in hits)
+    top = [(a, t) for a, t in hits if len(a) == top_len]
+    for a, t in top:
+        if a in t:
+            return t, top_len
+    return top[0][1], top_len
+
+
+def _incr_theme(kw, content, nbr, pairs, kw_only=()):
+    # 名称里别名与展示补充词都命中时取更长的词，等长取补充词（例：「昇腾950高速背板连接器」按「连接器」归 AI 算力）
+    hit = _incr_pick(kw, pairs)
+    hint = max(((len(w), theme) for theme, words in _INCR_HINTS.items() for w in words if w in kw),
+               default=None)
+    if hint and (not hit or hint[0] >= hit[1]):
+        return hint[1], "展示补充词"
+    if hit:
+        return hit[0], "名称"
+    hit = _incr_pick(content, pairs, skip=kw_only)
+    if hit:
+        return hit[0], "说明文字"
+    hit = _incr_pick(nbr, pairs, skip=kw_only)
+    if hit:
+        return hit[0], "邻居节点"
+    return None, "未映射"
+
+
+def gather_yt_incr(rc, px, dates, data_day):
+    try:
+        import closure_engine as _ce
+        pairs = _ce.load_alias(rc)
+        kw_only = tuple(getattr(_ce, "KEYWORD_ONLY_THEMES", ()))
+        kg = json.loads(Path(config.YUANTU_KG).read_text(encoding="utf-8"))
+        nodes, edges = kg["nodes"], kg["edges"]
+    except Exception as e:
+        return {"ok": False, "err": f"{type(e).__name__}: {e}"}
+    try:
+        dd = iso(data_day)
+        cutoff = (datetime.date.fromisoformat(dd) - datetime.timedelta(days=_INCR_WINDOW_DAYS)).isoformat()
+
+        def _pol(n):
+            tr = n.get("trend")
+            tr = tr.strip() if isinstance(tr, str) else ""
+            return "up" if tr in ("↑", "↑↑") else ("dn" if tr in ("↓", "↓↓") else None)
+
+        cand = [n for n in nodes if isinstance(n, dict) and _pol(n) and len(str(n.get("created_at") or "")) >= 10
+                and str(n["created_at"])[:10] <= dd]
+        win = [n for n in cand if str(n["created_at"])[:10] > cutoff]
+        fallback = False
+        if not win and cand:
+            last = max(str(n["created_at"])[:10] for n in cand)
+            win = [n for n in cand if str(n["created_at"])[:10] == last]
+            fallback = True
+        id2name = {n.get("id"): n.get("name") or "" for n in nodes if isinstance(n, dict)}
+        want = {n.get("id") for n in win}
+        nbr = defaultdict(list)
+        for e in edges:
+            s, t = e.get("source"), e.get("target")
+            if s in want:
+                nbr[s].append(id2name.get(t, ""))
+            if t in want:
+                nbr[t].append(id2name.get(s, ""))
+
+        # 板块近 5 个交易日：复合涨跌幅与对基准超额（缺任一日 → None，不补不估）
+        last5 = dates[-5:]
+
+        def _r5(codes):
+            if len(last5) < 5:
+                return None
+            v = 1.0
+            for d in last5:
+                vv = [px.get(c, {}).get(d) for c in codes]
+                if not vv or any(x is None for x in vv):
+                    return None
+                v *= 1 + sum(vv) / len(vv)
+            return (v - 1) * 100
+        b5 = _r5([BENCHMARK])
+        r5 = {t: _r5(cs) for t, cs in THEME_ETF.items()}
+
+        _PRI = {"high": 0, "medium": 1, "low": 2}
+        items = []
+        skipped = 0
+        for n in win:
+          try:
+              ds = [d for d in (n.get("data_sources") or []) if isinstance(d, dict)]
+              vint = max((str(d.get("data_vintage"))[:10] for d in ds if d.get("data_vintage")), default="")
+              d0 = ds[0] if ds else {}
+              kw = (n.get("name") or "") + " " + " ".join(a for a in (n.get("aliases") or []) if isinstance(a, str))
+              theme, tier = _incr_theme(kw, n.get("description") or "", " ".join(nbr.get(n["id"], [])), pairs, kw_only)
+              v5 = r5.get(theme) if theme else None
+              items.append(dict(
+                  id=n["id"], name=n.get("name") or n["id"], trend=(n.get("trend") or "").strip()[:2], pol=_pol(n),
+                  created=str(n["created_at"])[:10], vintage=vint, desc=n.get("description") or "",
+                  ref=d0.get("reference") or "", clv=d0.get("confidence_level") or "",
+                  prio=n.get("priority") or "", theme=theme or "", short=(theme or "未映射").split("/")[0], tier=tier,
+                  r5=(round(v5, 2) if v5 is not None else None),
+                  ex5=(round(v5 - b5, 2) if v5 is not None and b5 is not None else None)))
+          except Exception:
+              skipped += 1   # 畸形节点跳过并计数，不拖垮整份日报
+        # 同一入图日内：信息日新的在前、优先级高的在前、强趋势在前（稳定排序，分步）
+        items.sort(key=lambda x: (len(x["trend"]) < 2))
+        items.sort(key=lambda x: _PRI.get(x["prio"], 3))
+        items.sort(key=lambda x: x["vintage"], reverse=True)
+        items.sort(key=lambda x: x["created"], reverse=True)
+        secs = {}
+        for it in items:
+            s = secs.setdefault(it["short"], dict(short=it["short"], theme=it["theme"], up=0, dn=0,
+                                                   r5=it["r5"], ex5=it["ex5"]))
+            s[it["pol"]] += 1
+        sec_list = sorted(secs.values(), key=lambda s: (s["theme"] == "", -(s["up"] + s["dn"])))
+        created = sorted({it["created"] for it in items})
+        return {"ok": True, "items": items, "sectors": sec_list, "fallback": fallback,
+                "win_from": created[0] if created else None, "win_to": created[-1] if created else None,
+                "cutoff": cutoff, "bench5": (round(b5, 2) if b5 is not None else None),
+                "last5": [iso(d) for d in last5], "n_up": sum(1 for i in items if i["pol"] == "up"),
+                "n_dn": sum(1 for i in items if i["pol"] == "dn"), "skipped": skipped}
+    except Exception as e:
+        return {"ok": False, "err": f"加工图谱节点出错 {type(e).__name__}: {e}"}
+
+
 def gather(date_cap=None):
     md = sqlite3.connect(f"file:{config.MARKET_DB}?mode=ro", uri=True)
     rc = sqlite3.connect(f"file:{config.RECAP_DB}?mode=ro", uri=True)
@@ -1026,6 +1164,8 @@ def gather(date_cap=None):
                 fulfill=fulfill_of(status, desc, r[9])))
         ytdays.append({"date": sd, "sigs": sigs_d})
     D["ytdays"] = ytdays
+    # 2026-12-03 三栏改版：渊图边际增量（新入图利好/利空 × 板块近 5 日涨跌幅）
+    D["yt_incr"] = gather_yt_incr(rc, px, dates, data_day)
     # 审计修复 2026-07-28：渊图源停更「栏级」告警（fail-visible）——第三栏与 P0·GAP 卡整体依赖本源，
     # 07-18 起源停更 9 天此前无任何整栏警示（单卡"已N日"不够醒目）。算 vintage 落 D，渲染侧挂横幅。
     try:
@@ -3552,55 +3692,7 @@ def render(D):
     _yts = D.get("yt_stale_days"); _ytm = D.get("yt_max_date") or "—"
     _kgh = D.get("yt_kg_health") or {}
     _kgu = _kgh.get("kg_updated") or "—"
-    if _yts is None or _yts <= 3:
-        yt_stale_banner = ""
-    else:
-        # 2026-12-03 Doctor 令：横幅美化；并排给「最新信号日」与「最新图谱更新日」，用来分辨是没信号还是图谱没更新；
-        # 删去「本栏及 P0·GAP 卡为冷冻快照…请核采集链路」尾句。>7 天红、4-7 天黄（分档沿用 NOTE-20260914-002）
-        _red = _yts > 7
-        if _kgu != "—" and _ytm != "—" and _kgu > _ytm:
-            _verdict = "图谱有更新 · 无新信号"
-        elif _kgu != "—" and _ytm != "—":
-            _verdict = "图谱同样未更新"
-        else:
-            _verdict = "图谱更新日未知"
-        _kgtip = (f"图谱更新日＝渊图 canonical 图谱文件修改日；健康戳 {_kgh.get('health_overall') or '—'}"
-                  f"（{_kgh.get('health_stamped') or '—'}）· 查于 {_kgh.get('checked_at') or '—'}")
-        # 2026-12-03 二改（Doctor「同其他栏更统一」）：版式照抄盘前栏 ext-panel（同卡底/描边/圆角/阴影、三等分区、
-        # 金点区头 11px、29px 大数、10.5px 注脚）；严重度只落在区头点色与天数字色上，不另起色块/胶囊
-        _c = "var(--red)" if _red else "#b8862b"
-        _kgcap = (f"健康戳 {_kgh.get('health_overall') or '—'} · 查于 {str(_kgh.get('checked_at') or '—')[:16].replace('T', ' ')}"
-                  if _kgh else "健康戳未取到")
-        yt_stale_banner = (
-            '<style>.yts{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--whisper);'
-            'display:grid;grid-template-columns:repeat(3,1fr);overflow:hidden;margin:6px 0 16px}'
-            '.yts-z{padding:18px 21px;text-align:center}.yts-z+.yts-z{border-left:1px solid var(--line)}'
-            '.yts-in{display:inline-block;text-align:left;vertical-align:top;max-width:100%}'
-            '.yts-h{color:var(--sub);font-size:11px;letter-spacing:1.5px;font-weight:600;margin:0 0 13px;'
-            'display:flex;align-items:center;gap:6px}'
-            '.yts-h .dot{width:5px;height:5px;border-radius:50%;background:var(--gold);display:inline-block}'
-            '.yts-b{font-size:29px;font-family:var(--num);font-variant-numeric:tabular-nums;font-weight:600;'
-            'margin:16px 0 1px;line-height:1;letter-spacing:0;color:var(--tx)}'
-            '.yts-b small{font-family:var(--zh);font-size:13px;font-weight:600;margin-left:4px}'
-            '.yts-b.na{color:var(--sub)}'
-            # 日期降一级（同盘前栏 ext-idxv 20px）；上边距补 9px，让三格注脚底线对齐
-            '.yts-b.dt{font-size:20px;margin-top:25px}'
-            '.yts-c{font-size:12px;color:var(--sub);margin-top:6px}'
-            '.yts-m{color:var(--sub);font-size:10.5px;margin-top:6px;font-variant-numeric:tabular-nums;line-height:1.45}'
-            '@media(max-width:760px){.yts{grid-template-columns:1fr}.yts-z+.yts-z{border-left:none;border-top:1px solid var(--line)}}'
-            '</style>'
-            '<div class="yts" role="status">'
-            f'<div class="yts-z"><div class="yts-in"><div class="yts-h"><span class="dot" style="background:{_c}"></span>'
-            f'渊图信号 · {"停更" if _red else "无新标注"}</div>'
-            f'<div class="yts-b" style="color:{_c}">{_yts}<small>天</small></div>'
-            f'<div class="yts-c">{_verdict}</div></div></div>'
-            '<div class="yts-z"><div class="yts-in"><div class="yts-h"><span class="dot"></span>最新信号日</div>'
-            f'<div class="yts-b dt{" na" if _ytm == "—" else ""}">{_ytm}</div>'
-            '<div class="yts-m">渊图市场信号最近一次标注</div></div></div>'
-            f'<div class="yts-z" title="{_kgtip}"><div class="yts-in"><div class="yts-h"><span class="dot"></span>最新图谱更新日</div>'
-            f'<div class="yts-b dt{" na" if _kgu == "—" else ""}">{_kgu}</div>'
-            f'<div class="yts-m">{_kgcap}</div></div></div>'
-            '</div>')
+    # 2026-12-03 三栏全面改版（Doctor 定稿）：原三格停更横幅已撤，最新标注日与图谱更新日改在栏目脚注一行给出（见 .gi-foot）。
 
     css = (CSS_WARM
            .replace("__FONT_FACE__", _font_face())
@@ -3868,8 +3960,6 @@ def render(D):
     def _stype_zh(s):
         return "·".join(_TYPE_ZH.get(x.strip(), x.strip())
                         for x in (s or "").split(",") if x.strip())
-    def _period_span(g):
-        return f'<span class="prio-period">{g["period"]}</span>' if g.get("period") else ""
 
     def _sig_modal(g, gid, sc, meta_tail, back=False):
         # 渊图信号二级卡模板（兑现状态/兑现度/受益标的/小鲍印证/图谱节点）·多处复用
@@ -3886,263 +3976,131 @@ def render(D):
  <div><span class="dk">兑现状态</span><span class="tag t-{g.get("status","no_data")}">{zh}</span><span class="desc">{g.get("desc","") or ""}</span></div>
  <div><span class="dk">兑现度</span><span class="tag">{fl["v"]}</span><span class="desc">{fl["sent"]}</span></div>
  <div style="margin:13px 0"><span class="dk">受益标的</span><span class="desc">{bene_html(g.get("bene_detail",""), bene)}</span></div>
- {f'<div><span class="dk">稳定超额期</span><span class="desc">{g.get("period","")}</span></div>' if g.get("period") and "无稳定超额期" not in g.get("period","") else ""}
  <div><span class="dk">小鲍印证</span>{echo}<span class="sub">（第二源回声）</span></div>
  <div><span class="dk">图谱节点</span><span class="sub">{g.get("node","")}</span></div>
 </template>"""
 
-    def _prio_item(g, gid, sc, meta_tail):
-        # 可点击信号条目（优先条）→ 弹二级卡；整条产业链机制集含持续失衡则挂"信息差收敛"标（聚合口径）
-        _is_contra = "persistent_imbalance" in D.get("chain_mechs", {}).get(g["chain"], set())
-        contra_s = '<span class="chip-contra">信息差收敛</span>' if _is_contra else ""
-        if "已过" in (g.get("period") or ""):
-            _bcls = ' class="sig-expired"'       # 过期 → 绿
-        elif _is_contra:
-            _bcls = ' class="sig-converge"'      # 未过期+信息差收敛 → 金
-        else:
-            _bcls = ""
-        return f"""<li class="prio-clk" role="button" tabindex="0" onclick="openModal('{gid}')">
-<b{_bcls}>{g["chain"]}{contra_s}</b><span class="prio-meta">{_stype_zh(g["stype"])}{meta_tail}</span>{_period_span(g)}<span class="prio-hint">详情 ›</span>
-{_sig_modal(g, gid, sc, meta_tail)}</li>"""
-
-    rt = D.get("realized_today", [])
-    if rt:
-        items_a = ""
-        for i, g in enumerate(rt):
-            meta_tail = ("｜确认 " + iso(g["realized"])) if g.get("realized") else ""
-            items_a += _prio_item(g, f"pa{i}", "#e0a53a", meta_tail)
-        body_a = f'<ul class="prio-list">{items_a}</ul>'
-    else:
-        body_a = '<div class="prio-empty">今日无兑现启动</div>'
-    dh = D.get("demand_surge_hot", [])
-    # 排序：①过期(稳定超额期已过·窗口关闭)最往下 ②信息差收敛(含持续失衡·胜率低)往下 ③同层按渊图置信度降序
-    dh = sorted(dh, key=lambda g: ("已过" in (g.get("period") or ""),
-                                   "persistent_imbalance" in D.get("chain_mechs", {}).get(g["chain"], set()),
-                                   -(g.get("conf") or 0)))
-    if dh:
-        items_b = ""
-        for i, g in enumerate(dh):
-            meta_tail = "｜" + status_zh(g["status"], g.get("desc", ""))
-            items_b += _prio_item(g, f"pb{i}", "#17a2b8", meta_tail)
-        body_b = f'<ul class="prio-list">{items_b}</ul>'
-    else:
-        body_b = '<div class="prio-empty">当前无在途需求爆发信号</div>'
-    _gy = dict(BT_STATS["glow"]["yiduan"]); _gd = BT_STATS["glow"]["demand_surge"]
-    # ERR-20260911-001 ②：滚动样本≥30 时用 stock_tracking 实时回测替代静态锚（口径如实标注）
-    _ow = D.get("own_winrate")
-    if _ow and _ow.get("n", 0) >= 30:
-        _gy.update({"win_rate": _ow["wr"], "n": _ow["n"], "max_sig": _ow["max_sig"],
-                    "title": "stock_tracking 滚动回测 · own 可交易池（实时）",
-                    "text_tpl": "确认后 {win_days} 日滚动胜率 {win_rate}%（n={n} · 样本至 {max_sig} · 过往不代表未来）"})
-    prio_html = f"""
-<div class="prio-strip" aria-label="优先提示 · 一段兑现启动 + 需求爆发主题观察">
- <div class="prio-card prio-glow" style="--sc:#e0a53a">
-  <div class="prio-h"><span class="prio-badge">⚡ 强信号</span>一段兑现启动</div>
-  {body_a}
-  <div class="bt-note" title="{_gy['title']}">{_gy['text_tpl'].format(sample_period=SAMPLE_PERIOD, **_gy)}</div>
- </div>
- <div class="prio-card prio-glow" style="--sc:#17a2b8">
-  <div class="prio-h"><span class="prio-badge">主题观察</span>需求爆发在途</div>
-  {body_b}
-  <div class="bt-note" title="{_gd['title']}">{_gd['text_tpl'].format(sample_period=SAMPLE_PERIOD, **_gd)}</div>
- </div>
-</div>"""
-
-    # ── 其他机制 · 按各自窗口回测胜率排行（无 glow）2026-07-08 ──
-    #   数据=docs/自主回测_20260706/agg_stock.json own_分逻辑（离线快照·own 标的池口径）
-    #   窗口口径（Doctor 2026-07-08）：每个机制取其"超额达峰"窗口作自然持有期——3 日兑现的不套 10 日；
-    #   win/exc=该代表窗口的胜率/超额；按胜率降序、并列按超额；demand_surge 已置顶不重列。
-    #   ⚠ 只列渊图信号 signal_type 实际使用的机制（Doctor 2026-07-08）：event_driven/price_driven/
-    #     tech_innovation 渊图无此标签、在途恒 0，去掉防误读为"没信号"；小样本高噪机制亦略去。
-    #   兑现口径（excess_cum·Doctor 2026-07-08 两行统一）；供给冲击=含组合、持续失衡=纯持续失衡。
-    #   BT_LOGIC:(key, 中文, n可算, 胜率, 均超额, 风险标记)
-    BT_LOGIC = [(d["key"], d["zh"], d["n"], d["win_rate"], d["avg_excess"], d["flag"])
-                for d in BT_STATS["bt_logic"]]
-    SC_MECH = {"supply_shock": "#5b8cff", "persistent_imbalance": "#c0392b"}
-    # ── 其余在途 + 课件信号（2026-12-03 Doctor 令：三栏除两张优先卡外重排）──
-    #   原四块（其他机制排行的 45 个横排信号、四维度课件信号长句横排、二段点亮注记、暗态注记）并成两张卡：
-    #   ① 其余在途：一张 ext-panel 式分区卡——首区列仍在稳定超额期内的信号（可行动的少数），其余三区只给条数；
-    #      已过超额期的、回避名单、点亮名单与全部口径说明进二级页。
-    #   ② 课件信号：一行一条（主题 · 标题截一行 · 状态），正文进二级页。
-    #   版式取值照抄盘前栏 ext-panel（卡底/描边/圆角/阴影、金点区头 11px、29px 大数、10.5px 注脚），改盘前栏时要同步。
+    # ── 三栏全面改版（2026-12-03 Doctor 令）──
+    #   ① 不再展示任何经验回测读数（胜率、均超额、稳定超额期、点亮后胜率）；BT-28 复核后这些读数不能当择时依据。
+    #   ② 主卡＝渊图边际增量：近 7 日新入图、带趋势标注的节点，分利好/利空两列；对应板块近 5 个交易日涨跌幅并列。
+    #   ③ 课件信号沿用一行一条；两处列表超高时出滚动条。
+    #   ④ 渊图信号最新标注日、图谱更新日压成一行栏目脚注（原三格横幅不再渲染）；在途买入信号收进脚注的名单入口。
     _GX_STYLE = (
         '<style>'
         '.gx{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--whisper);'
         'overflow:hidden;margin:6px 0 16px}'
-        '.gx-grid{display:grid}'
-        '.gx-z{padding:18px 21px;min-width:0;text-align:center}.gx-z+.gx-z{border-left:1px solid var(--line)}'
-        '.gx-z.gx-wide{text-align:left}'
-        '.gx-in{display:inline-block;text-align:left;vertical-align:top;max-width:100%}'
-        '.gx-clk{cursor:pointer;transition:background .15s}.gx-clk:hover{background:rgba(27,54,93,.035)}'
-        '.gx-clk:focus-visible{outline:2px solid rgba(27,54,93,.35);outline-offset:-2px}'
-        '.gx-h{color:var(--sub);font-size:11px;letter-spacing:1.5px;font-weight:600;margin:0 0 13px;'
-        'display:flex;align-items:center;gap:6px;white-space:nowrap}'
-        '.gx-h .dot{width:5px;height:5px;border-radius:50%;background:var(--gold);display:inline-block;flex:none}'
-        '.gx-go{margin-left:auto;padding-left:12px;font-size:10px;letter-spacing:0;font-weight:400;opacity:.75}'
-        '.gx-b{font-size:29px;font-family:var(--num);font-variant-numeric:tabular-nums;font-weight:600;'
-        'margin:16px 0 1px;line-height:1;letter-spacing:0;color:var(--tx)}'
-        '.gx-b small{font-family:var(--zh);font-size:13px;font-weight:600;margin-left:4px}'
-        '.gx-b.z{color:var(--sub)}'
-        '.gx-c{font-size:12px;color:var(--sub);margin-top:6px}'
-        '.gx-m{color:var(--sub);font-size:10.5px;margin-top:6px;font-variant-numeric:tabular-nums;line-height:1.45}'
-        '.gx-flex{display:flex;gap:20px;align-items:flex-start}'
-        '.gx-stat{flex:0 0 auto;border-radius:8px}'
-        '.gx-live{flex:1 1 auto;min-width:0;border-left:1px dashed var(--line);padding-left:18px;'
-        'display:flex;flex-direction:column;gap:1px;align-self:stretch;justify-content:center}'
-        '.gx-lr{display:flex;align-items:baseline;gap:10px;padding:4px 7px;margin:0 -7px;border-radius:7px;'
-        'cursor:pointer;font-size:12.5px;transition:background .15s}'
-        '.gx-lr:hover{background:rgba(27,54,93,.05)}'
-        '.gx-ln{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}'
-        '.gx-lt{flex:none;font-size:9.5px;color:#b5563f;border:1px solid rgba(181,86,63,.4);border-radius:5px;padding:0 3px}'
-        '.gx-lw{flex:none;margin-left:auto;font-size:10.5px;color:var(--sub);font-variant-numeric:tabular-nums}'
-        '.gx-more{font-size:10.5px;color:var(--acc);cursor:pointer;padding:5px 0 0}'
-        '.gx-more:hover{text-decoration:underline}'
-        '.gx-none{font-size:12px;color:var(--sub)}'
         '.gx-foot{font-size:10.5px;color:var(--sub);margin-top:12px;line-height:1.6;'
         'border-top:1px dashed var(--line);padding-top:9px}'
-        '.gx-plain{cursor:default}.gx-plain:hover{background:transparent}'
-        # 课件信号：一行一条
         '.gx-xh{color:var(--sub);font-size:11px;letter-spacing:1.5px;font-weight:600;padding:16px 21px 0;'
         'display:flex;align-items:center;gap:6px;flex-wrap:wrap}'
         '.gx-xh .dot{width:5px;height:5px;border-radius:50%;background:var(--gold);display:inline-block}'
         '.gx-xh .bdg{font-size:9.5px;font-weight:400;color:var(--sub);background:#fbf8ef;border:1px solid var(--line);'
         'border-radius:999px;padding:2px 7px;letter-spacing:0;margin-left:4px}'
         '.gx-xband{margin-left:auto;letter-spacing:0;font-weight:400;font-size:10.5px}'
-        '.gx-xl{display:grid;grid-template-columns:1fr 1fr;column-gap:30px;padding:9px 14px 13px}'
+        '.gx-xl{display:grid;grid-template-columns:1fr 1fr;column-gap:30px;padding:9px 14px 13px;'
+        'max-height:238px;overflow-y:auto}'
         '.gx-xr{display:grid;grid-template-columns:5.6em minmax(0,1fr) auto;gap:10px;align-items:center;'
         'padding:7px 7px;border-radius:8px;cursor:pointer;font-size:12.5px;transition:background .15s}'
         '.gx-xr:hover{background:rgba(27,54,93,.05)}'
         '.gx-xt{font-size:11px;color:var(--sub);display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden}'
         '.gx-xt i{width:5px;height:5px;border-radius:50%;background:var(--sc);flex:none}'
         '.gx-xk{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--tx)}'
-        '@media(max-width:900px){.gx-grid{grid-template-columns:1fr 1fr !important}.gx-z.gx-wide{grid-column:1/-1}'
-        '.gx-z+.gx-z{border-left:none;border-top:1px solid var(--line)}'
-        '.gx-z:nth-child(odd):not(.gx-wide):not(:first-child){border-left:1px solid var(--line)}'
-        '.gx-xl{grid-template-columns:1fr}}'
-        '@media(max-width:560px){.gx-grid{grid-template-columns:1fr !important}.gx-z{border-left:none !important}'
-        '.gx-flex{flex-direction:column;gap:12px}.gx-live{border-left:none;padding-left:0;'
-        'border-top:1px dashed var(--line);padding-top:10px}}'
+        # 渊图边际增量：板块读数带 + 利好/利空两列
+        '.gi-secs{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:1px;background:var(--line);'
+        'border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:14px}'
+        '.gi-sec{background:var(--card);padding:12px 16px 11px;min-width:0}'
+        '.gi-sn{font-size:11px;color:var(--sub);display:flex;align-items:center;gap:6px;white-space:nowrap}'
+        '.gi-sn i{width:5px;height:5px;border-radius:50%;background:var(--sc);flex:none}'
+        '.gi-sv{font-size:20px;font-family:var(--num);font-variant-numeric:tabular-nums;font-weight:600;'
+        'line-height:1;margin:9px 0 6px;color:var(--tx)}'
+        '.gi-sv.na{color:var(--sub)}'
+        '.gi-sm{font-size:10.5px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}'
+        '.gi-cols{display:grid;grid-template-columns:1fr 1fr}'
+        '.gi-col{min-width:0;padding:12px 14px 13px}.gi-col+.gi-col{border-left:1px solid var(--line)}'
+        '.gi-ch{font-size:11px;font-weight:600;letter-spacing:1px;color:var(--sub);padding:0 7px 6px;'
+        'display:flex;align-items:baseline;gap:8px}'
+        '.gi-ch b{font-family:var(--num);font-size:15px;color:var(--tx);letter-spacing:0}'
+        '.gi-list{max-height:266px;overflow-y:auto}'
+        '.gi-r{display:grid;grid-template-columns:4.4em minmax(0,1fr) 1.6em 4.6em;gap:9px;align-items:center;'
+        'padding:7px 7px;border-radius:8px;cursor:pointer;font-size:12.5px;transition:background .15s}'
+        '.gi-r:hover{background:rgba(27,54,93,.05)}'
+        '.gi-r:focus-visible,.gx-xr:focus-visible{outline:2px solid rgba(27,54,93,.35);outline-offset:-2px}'
+        '.gi-t{font-size:11px;text-align:center;letter-spacing:-1px}'
+        '.gi-p{text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums;font-size:12px}'
+        '.gi-none{font-size:12px;color:var(--sub);padding:8px 7px}'
+        '.gi-foot{font-size:10.5px;color:var(--sub);line-height:1.7;margin:-6px 2px 16px;'
+        'font-variant-numeric:tabular-nums}'
+        '.gi-lk{color:var(--acc);cursor:pointer}.gi-lk:hover{text-decoration:underline}'
+        '@media(max-width:900px){.gx-xl{grid-template-columns:1fr}}'
+        '@media(max-width:640px){.gi-cols{grid-template-columns:1fr}'
+        '.gi-col+.gi-col{border-left:none;border-top:1px solid var(--line)}}'
         '</style>')
     _GX_KEY = ' role="button" tabindex="0" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();this.click();}"'
+    import html as _html
+    _e = lambda t: _html.escape(str(t or ""), quote=True)
 
-    def _gx_wnd(g):
-        # 稳定超额期：返回（剩余天数，窗口天数）；剩余为负＝已过；无窗口的机制返回 None
-        _p = g.get("period") or ""
-        if not _p or "无稳定超额期" in _p:
-            return None
-        _mw = re.search(r"约 (\d+) 交易日", _p)
-        if not _mw:
-            return None
-        _win = int(_mw.group(1))
-        _ml = re.search(r"还有 (\d+) 天", _p)
-        _mo = re.search(r"已过 (\d+) 天", _p)
-        return (int(_ml.group(1)) if _ml else (-int(_mo.group(1)) if _mo else _win)), _win
+    def _gi_pct(v, unit="%"):
+        if v is None:
+            return '<span class="na">—</span>'
+        return f'<span class="{"up" if v > 0 else ("dn" if v < 0 else "")}">{v:+.2f}{unit}</span>'
 
-    def _gx_zone(head, n, cap, note, dot="", tid=""):
-        # 条数区：区头 · 大数 · 一句状态 · 一句注脚；有二级页时整区可点
-        _clk = (f' gx-clk" onclick="openModal(\'{tid}\')"{_GX_KEY}' if tid else '"')
-        _dot = f' style="background:{dot}"' if dot else ""
-        _go = '<span class="gx-go">名单 ›</span>' if tid else ""
-        return (f'<div class="gx-z{_clk}><div class="gx-in"><div class="gx-h"><span class="dot"{_dot}></span>{head}{_go}</div>'
-                f'<div class="gx-b{"" if n else " z"}">{n}<small>条</small></div>'
-                f'<div class="gx-c">{cap}</div><div class="gx-m">{note}</div></div></div>')
-
-    _GX_FOOT = ('仅列渊图信号实有机制 · 胜率/均超额=渊图兑现口径(excess_cum 累计超额) · 供给冲击含组合、持续失衡=纯持续失衡 · '
-                '样本极小仅方向性参考 · 过往不代表未来 · 产业逻辑信号=主题观察参考、非择时依据（BT-22）')
-    gx_zones, gx_tpls, gx_cols = "", "", []
-    _GX_EMPTY = '<div class="na">当前无在途信号</div>'
-    _GX_FULL = '<span class="tag">观察期满</span>'
-    for key, zh, n, wr, aexc, flag in BT_LOGIC:
-        cur = D.get("mech_inflight_n", {}).get(key, 0)
-        cur_full = full_note(D.get("mech_inflight_full_n", {}).get(key, 0), short=True)
-        sc = SC_MECH.get(key, "#8aa0c8")
-        pure = key == "persistent_imbalance"
-        _con = lambda g, _pure=pure: (not _pure) and "persistent_imbalance" in D.get("chain_mechs", {}).get(g["chain"], set())
-        # 过期最下沉、信息差收敛其次、同层按渊图置信度降序（与需求爆发卡同序）
-        sigs = sorted(D.get("mech_signals", {}).get(key, []),
-                      key=lambda g: ("已过" in (g.get("period") or ""), _con(g), -(g.get("conf") or 0)))
-        tid = f"gxl{key[:2]}"
-        items, live = "", []
-        for j, g in enumerate(sigs):
-            gid = f"ms{key[:2]}{j}"
-            gx_tpls += _sig_modal(g, gid, sc, "", back=True)
-            w = _gx_wnd(g)
-            if pure:
-                note = "无信息差"
-            elif w is None:
-                note = "无稳定超额期"
-            elif w[0] < 0:
-                note = f"超额期已过 {-w[0]} 天"
-            else:
-                note = f"超额期内 · 余 {w[0]}/{w[1]} 天"
-                live.append((g, gid, w))
-            if _con(g):
-                note += " · 信息差收敛"
-            _zh = status_zh(g.get("status", ""), g.get("desc", ""))
-            items += (f'<div class="lm-item" onclick="openModal(\'{gid}\')"><div class="lm-r1">'
-                      f'<span class="lm-chain">{g.get("disp") or g["chain"]}</span>'
-                      f'<span class="lm-st"><span class="tag t-{g.get("status", "no_data")}">{_zh}</span></span>'
-                      f'<span class="lm-conf">置信 {(g.get("conf") or 0):.2f} ›</span></div>'
-                      f'<div class="lm-r2">{note}</div></div>')
-        stat = f"回测胜率&nbsp;{wr:.1f}% · 均超额&nbsp;{aexc:+.2f}%"   # 窄区换行只断在间隔号处
-        gx_tpls += (f'<template id="{tid}"><div class="modal-title" style="--sc:{sc}">{zh}'
-                    f'<span class="sub">在途 {cur}{cur_full} ｜ {stat} · n={n}</span></div>'
-                    f'{items or _GX_EMPTY}'
-                    f'<div class="gx-foot">{_GX_FOOT}<br>超额期＝按回测的稳定超额收益期（交易日）；'
-                    f'信息差收敛＝整条产业链同时含持续失衡机制。</div></template>')
-        if flag:
-            _cap = ("无信息差" if pure else f"在途 {cur}") + cur_full
-            gx_zones += _gx_zone(f"{zh} · {'回避' if flag == '风险' else flag}", len(sigs), _cap, stat,
-                                 dot="var(--red)", tid=tid if sigs else "")
-            gx_cols.append("1fr")
-            continue
-        rows = ""
-        for g, gid, w in live[:5]:
-            _tag = '<span class="gx-lt">信息差收敛</span>' if _con(g) else ""
-            rows += (f'<div class="gx-lr" onclick="openModal(\'{gid}\')"{_GX_KEY}>'
-                     f'<span class="gx-ln">{g.get("disp") or g["chain"]}</span>{_tag}'
-                     f'<span class="gx-lw">余 {w[0]}/{w[1]} 天</span></div>')
-        if not rows:
-            rows = '<div class="gx-none">当前没有仍在超额期内的信号</div>'
-        if sigs:
-            rows += f'<div class="gx-more" onclick="openModal(\'{tid}\')"{_GX_KEY}>全部在途 {len(sigs)} 条 ›</div>'
-        gx_zones += (f'<div class="gx-z gx-wide"><div class="gx-h"><span class="dot"></span>{zh} · 超额期内</div>'
-                     f'<div class="gx-flex"><div class="gx-stat">'
-                     f'<div class="gx-b{"" if live else " z"}">{len(live)}<small>条</small></div>'
-                     f'<div class="gx-c">在途 {cur}{cur_full}</div><div class="gx-m">{stat}</div></div>'
-                     f'<div class="gx-live">{rows}</div></div></div>')
-        gx_cols.append("minmax(0,2.6fr)")
-
-    # 二段点亮（中性观察 · 点亮≠行动）与暗态（已兑现 · 候二段）：只给条数，名单与机制说明进二级页
-    _ra = D.get("relit_active", [])
-    _rl = BT_STATS.get("glow", {}).get("relit", {})
-    _rl_note = _rl.get("text_tpl", "点亮后10日历史转负·中性观察非买点").format(
-        sample_period=SAMPLE_PERIOD, **{k: v for k, v in _rl.items() if k not in ("text_tpl", "title")})
-    _raf = sum(1 for x in _ra if x.get("full"))
-    _ra_items = "".join(
-        f'<div class="lm-item gx-plain"><div class="lm-r1"><span class="lm-chain">{x["chain"]}</span>'
-        f'<span class="lm-st">{_GX_FULL if x.get("full") else ""}</span>'
-        f'<span class="lm-conf">第 {x.get("relit_count") or 0} 次</span></div>'
-        f'<div class="lm-r2">点亮日 {iso(x["relit_date"]) if x.get("relit_date") else "—"}</div></div>'
-        for x in _ra)
-    gx_tpls += (f'<template id="gxlrl"><div class="modal-title" style="--sc:#bd9a43">二段点亮'
-                f'<span class="sub">{len(_ra)} 条{full_note(_raf)} ｜ 中性观察 · 不进强信号栏</span></div>'
-                f'{_ra_items}<div class="gx-foot">{_rl_note}</div></template>')
-    _rl_stat = (f'点亮后 {_rl["win_days"]} 日胜率 {_rl["win_rate"]}%' if _rl.get("win_days") and _rl.get("win_rate") is not None
-                else "中性观察")
-    gx_zones += _gx_zone("二段点亮", len(_ra), "中性观察" + (f" · 期满 {_raf}" if _raf else ""),
-                         _rl_stat, tid="gxlrl" if _ra else "")
-    gx_cols.append("1fr")
-    _dn = D.get("dormant_n", 0)
-    gx_tpls += (f'<template id="gxldm"><div class="modal-title" style="--sc:#8aa0c8">暗态'
-                f'<span class="sub">{_dn} 条 ｜ 已兑现 · 候二段</span></div>'
-                f'<div><span class="desc">已兑现、等待二段的信号，不在主栏与台账展示；价格再起达门槛 Y′=4日/回升5pp 自动点亮回二段。</span></div>'
-                f'<div class="gx-foot">注意：点亮≠行动——{_rl_note}</div></template>')
-    _zd = _gx_zone("暗态", _dn, "已兑现 · 候二段", "不在主栏展示", tid="gxldm" if _dn else "")
-    gx_zones += _zd.replace("名单 ›", "说明 ›")
-    gx_cols.append("1fr")
-    prio_html += (_GX_STYLE + f'<div class="gx" aria-label="其余在途信号"><div class="gx-grid" '
-                  f'style="grid-template-columns:{" ".join(gx_cols)}">{gx_zones}</div></div>{gx_tpls}')
+    yi = D.get("yt_incr") or {"ok": False, "err": "未取数"}
+    if not yi.get("ok"):
+        gi_html = (f'<div class="gx" aria-label="渊图边际增量"><div class="gx-xh"><span class="dot" style="background:var(--red)"></span>'
+                   f'渊图边际增量</div><div class="gi-none" style="padding:12px 21px 16px">图谱读取失败，本卡无数据：{_e(yi.get("err"))}</div></div>')
+    else:
+        _items = yi["items"]
+        _l5 = yi.get("last5") or []
+        _span5 = f'{_l5[0]}～{_l5[-1]}' if len(_l5) == 5 else "不足 5 个交易日"
+        secs_html = ""
+        for s in yi["sectors"]:
+            sc = THEME_COLOR.get(s["short"], "#8aa0c8")
+            _v = (_gi_pct(s["r5"]) if s["theme"] else '<span class="na">—</span>')
+            _ex = (f' · 超额 {s["ex5"]:+.2f}pp' if s["ex5"] is not None else "")
+            _tip = (f'{_e(s["theme"])} ETF 篮子近 5 个交易日（{_span5}）复合涨跌幅{_ex}' if s["theme"]
+                    else "未映射到有行情锚的板块，不给涨跌幅")
+            secs_html += (f'<div class="gi-sec" style="--sc:{sc}" title="{_tip}"><div class="gi-sn"><i></i>{_e(s["short"])}</div>'
+                          f'<div class="gi-sv{"" if s["r5"] is not None else " na"}">{_v}</div>'
+                          f'<div class="gi-sm">利好 {s["up"]} · 利空 {s["dn"]}</div></div>')
+        cols_html = ""
+        for pol, zh in (("up", "利好"), ("dn", "利空")):
+            rows = ""
+            for k, it in enumerate(i for i in _items if i["pol"] == pol):
+                gid = f"gi{pol}{k}"
+                sc = THEME_COLOR.get(it["short"], "#8aa0c8")
+                if it["theme"]:
+                    _sec = (f'<span class="tag">{_e(it["short"])}</span><span class="desc">近 5 个交易日 {_gi_pct(it["r5"])}'
+                            + (f' · 对沪深300ETF 超额 {_gi_pct(it["ex5"], "pp")}' if it["ex5"] is not None else "")
+                            + f'（{_span5}）｜ 映射依据：{it["tier"]}</span>')
+                else:
+                    _sec = '<span class="desc">未映射到有行情锚的板块，不给涨跌幅</span>'
+                _src = "（".join(x for x in (_e(it["ref"]) or "—", f'可信度 {_e(it["clv"])}）' if it["clv"] else "") if x)
+                tmpl = (f'<template id="{gid}"><div class="modal-title" style="--sc:{sc}">{_e(it["name"])}'
+                        f'<span class="sub">{zh} {it["trend"]} ｜ 入图 {it["created"]}'
+                        f'{" ｜ 信息日 " + it["vintage"] if it["vintage"] else ""}</span></div>'
+                        f'<div><span class="dk">内容</span><span class="desc">{_e(it["desc"]) or "—"}</span></div>'
+                        f'<div><span class="dk">对应板块</span>{_sec}</div>'
+                        f'<div><span class="dk">来源</span><span class="desc">{_src}</span></div>'
+                        f'<div><span class="dk">图谱节点</span><span class="sub">{_e(it["id"])}</span></div></template>')
+                rows += (f'<div class="gi-r" style="--sc:{sc}" onclick="openModal(\'{gid}\')"{_GX_KEY}>'
+                         f'<span class="gx-xt"><i></i>{_e(it["short"])}</span><span class="gx-xk">{_e(it["name"])}</span>'
+                         f'<span class="gi-t {pol}">{it["trend"]}</span><span class="gi-p">{_gi_pct(it["r5"])}</span>{tmpl}</div>')
+            _n = yi["n_up"] if pol == "up" else yi["n_dn"]
+            cols_html += (f'<div class="gi-col"><div class="gi-ch">{zh}<b>{_n}</b>条</div>'
+                          f'<div class="gi-list">{rows or f"""<div class="gi-none">窗口内无新入图的{zh}标注</div>"""}</div></div>')
+        if not _items:
+            _bdg = f'近 {_INCR_WINDOW_DAYS} 日无新入图'
+        elif yi.get("fallback"):
+            _bdg = f'近 {_INCR_WINDOW_DAYS} 日无新入图 · 以下为最近一批 {yi["win_to"]}'
+        else:
+            _bdg = (f'入图 {yi["win_from"]}～{yi["win_to"]}' if yi["win_from"] != yi["win_to"] else f'入图 {yi["win_to"]}')
+        gi_html = (f'<div class="gx" aria-label="渊图边际增量"><div class="gx-xh"><span class="dot"></span>渊图边际增量 · 新入图利好 / 利空'
+                   f'<span class="bdg">{_bdg}</span>'
+                   f'<span class="gx-xband" title="窗口含入图之前的交易日，不是消息出来之后的涨幅">右列＝对应板块近 5 个交易日涨跌幅'
+                   f'（{_span5} · 含入图前交易日）</span></div>'
+                   + (f'<div class="gi-secs">{secs_html}</div>' if secs_html else "")
+                   + f'<div class="gi-cols">{cols_html}</div></div>')
+    prio_html = _GX_STYLE + gi_html
 
     # 课件信号（小鲍复盘课件的行业信号 · 第二印证源）：一行一条，正文进二级页
     _xbp = D.get("positions", {}).get("xiaobao")
@@ -4172,6 +4130,37 @@ def render(D):
         prio_html += (f'<div class="gx" aria-label="课件信号"><div class="gx-xh"><span class="dot"></span>课件信号 · 第二印证'
                       f'<span class="bdg">{iso(day["date"])} · {len(day["sigs"])} 条</span>{band_str}</div>'
                       f'<div class="gx-xl">{xrows}</div></div>')
+
+    # 栏目脚注（一行）：渊图买入信号最新标注日 · 图谱更新日 · 在途买入信号名单入口
+    _inf, _seen = [], set()
+    for g in list(D.get("demand_surge_hot", [])) + [x for v in D.get("mech_signals", {}).values() for x in v]:
+        _k = g.get("node") or g["chain"]
+        if _k not in _seen:
+            _seen.add(_k)
+            _inf.append(g)
+    _rt_nodes = {g.get("node") for g in D.get("realized_today", [])}
+    _inf_items, _inf_tpls = "", ""
+    for j, g in enumerate(_inf):
+        gid = f"gif{j}"
+        _inf_tpls += _sig_modal(g, gid, "#8aa0c8", "", back=True)
+        _zh = status_zh(g.get("status", ""), g.get("desc", ""))
+        _today = '<span class="tag" style="color:var(--gold)">今日兑现启动</span>' if g.get("node") in _rt_nodes else ""
+        _inf_items += (f'<div class="lm-item" onclick="openModal(\'{gid}\')"><div class="lm-r1">'
+                       f'<span class="lm-chain">{g.get("disp") or g["chain"]}</span>'
+                       f'<span class="lm-st">{_today}<span class="tag t-{g.get("status", "no_data")}">{_zh}</span></span>'
+                       f'<span class="lm-conf">置信 {(g.get("conf") or 0):.2f} ›</span></div>'
+                       f'<div class="lm-r2">{_stype_zh(g.get("stype", ""))}</div></div>')
+    _inf_tpl = (f'<template id="giinf"><div class="modal-title" style="--sc:#8aa0c8">在途买入信号'
+                f'<span class="sub">{len(_inf)} 条 ｜ 渊图买入信号中尚在观察期的（同一产业链取一条）</span></div>'
+                f'{_inf_items or """<div class="na">当前无在途信号</div>"""}'
+                f'<div class="gx-foot">名单只作索引；产业逻辑信号用于选方向，不作择时依据。</div></template>{_inf_tpls}')
+    _c = "var(--red)" if (_yts or 0) > 7 else ("#b8862b" if (_yts or 0) > 3 else "inherit")
+    _age = (f'（<span style="color:{_c}">距数据日 {_yts} 天</span>）' if _yts is not None else "")
+    _hl = (f' · 健康戳 {_kgh.get("health_overall") or "—"}' if _kgh else "")
+    _lk = (f' · <span class="gi-lk" onclick="openModal(\'giinf\')"{_GX_KEY}>在途买入信号 {len(_inf)} 条 ›</span>' if _inf else "")
+    prio_html += (f'<div class="gi-foot">渊图 · 买入信号最新标注日 {_ytm}{_age} · 图谱更新日 {_kgu}{_hl}{_lk}'
+                  f' ｜ 利好/利空取图谱节点的趋势标注（↑＝利好、↓＝利空），按入图日取近 {_INCR_WINDOW_DAYS} 日'
+                  f'{("；跳过畸形节点 " + str(yi.get("skipped")) + " 个") if yi.get("skipped") else ""}</div>{_inf_tpl}')
 
     # ── 渊图信号卡 / 兑现度卡 配对（按产业信号时间分组）──
     sig_names = ["最新信号日", "上一信号日", "再前信号日"]
@@ -4407,8 +4396,8 @@ def render(D):
 <h2 id="sec-main">二 · 主线板块 · 近3日 <span class="vintage">资格=涨幅>1%且对大盘超额>0.5pp（跟涨不算主线）｜ 数量≤当日成交额对应K_cap ｜ 点主线行看详情</span></h2>
 {main_html}
 
-<h2 id="sec-gap">三 · GAP 信号栏 <span class="vintage">优先信号 / 其余在途 / 课件印证 ｜ 点卡片或条数看详情</span></h2>
-{yt_stale_banner}{prio_html}
+<h2 id="sec-gap">三 · GAP 信号栏 <span class="vintage">渊图边际增量 / 课件印证 ｜ 点条目看详情</span></h2>
+{prio_html}
 
 <h2 id="sec-opp">四 · 确认走强（e20/e5 > 0），且容量允许 <span class="vintage">候选观察方向 · 按 e20 强度排位取前 K_cap 条（强新线挤弱旧线＝轮动）· 非投资建议</span></h2>
 {opp_html}
