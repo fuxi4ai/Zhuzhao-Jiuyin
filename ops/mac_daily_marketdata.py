@@ -75,6 +75,11 @@ STALE_POLICY = {
     "us_anchor_daily":     ("D1", False),
 }
 
+# 中间缺日自检窗口（开市日数）：约两个月，盖住国庆、春节连休后回看窗口漏补的日子
+GAP_WINDOW = 40
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gap_check import gap_days  # noqa: E402
+
 _logf = open(LOG, "a", encoding="utf-8", buffering=1)
 def log(msg):
     line = f"[{datetime.now():%Y-%m-%d %H:%M:%S %Z}] {msg}"
@@ -306,6 +311,30 @@ def main():
                 _stale_hard += [f"{t}(判定失败)" for t in _skipped]
             if _stale_soft:
                 log(f"  ⚠ 应到未到（仅记录·境外假期不同步）：" + " · ".join(_stale_soft))
+            # 中间缺日（2026-12-04 · NOTE-20261118-001 预防门禁 · Doctor 问答板 8A）：上面只比 MAX，
+            #   表中间漏一天看不出（margin_daily 09-30 漏补即此）。只查计入退出码的 A 股表、近 GAP_WINDOW
+            #   个开市日、截到各自档位的地板日；境外表假期不同步，不查。
+            if clock_src == "trade_cal":
+                _gaps = []
+                for _t, (_tier, _hard) in STALE_POLICY.items():
+                    if not _hard:
+                        continue
+                    try:
+                        _g = gap_days(con, _t, D0 if _tier == "D0" else D1, GAP_WINDOW)
+                    except Exception as e:
+                        _g = None
+                        log(f"  {_t:22s} 缺日自检 ERR {e}")
+                    if _g is None:
+                        _gaps.append(f"{_t}(缺日自检判定失败)")
+                    elif _g:
+                        _gaps.append(f"{_t}(缺 {len(_g)} 日：{','.join(_g[:6])}{'…' if len(_g) > 6 else ''})")
+                if _gaps:
+                    log(f"  ❌ 中间缺日（近 {GAP_WINDOW} 个开市日 · 计入退出码）：" + " · ".join(_gaps))
+                    _stale_hard += _gaps
+                else:
+                    log(f"  ✅ 近 {GAP_WINDOW} 个开市日各硬档位表无中间缺日")
+            else:
+                log("  ⚠ 市场时钟非 trade_cal，本次跳过中间缺日自检（回退时钟本身有共模盲区）")
             if not _stale_hard and not _stale_soft:
                 log("  ✅ 各表均达到市场时钟所要求的档位（时钟时效见上一行；时钟自身的残余"
                     "共模盲区见文件头 STALE_POLICY 注）")
@@ -315,6 +344,13 @@ def main():
         log(f"  ❌ 收尾核对失败（本轮无陈旧判定，按失败处理）：{e}")
         _closing_failed = True
     ok &= (not _stale_hard) and (not _closing_failed)
+
+    # ⑤ 收尾附加（2026-12-03 · 写者收敛执行方案 2026-12-02 第二步 · 句芒云端班停用后接手）
+    #   健康自检：只读、写 _health.json；第四步迁到烛阴班开工第一步后从这里撤掉。不计入整班成败。
+    run("market_health", [os.path.join(JQ, "market_health.py")], JQ, timeout=120)
+    #   周五整库快照：备份跟写者走，在本班写完后库处于一致状态时做。不计入整班成败。
+    if datetime.now().weekday() == 4:
+        run("snapshot_market_db", [os.path.join(JQ, "snapshot_market_db.py")], JQ, timeout=900)
 
     stamp = f"{datetime.now():%Y-%m-%d %H:%M:%S %Z}"
     if ok:
