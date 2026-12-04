@@ -85,10 +85,9 @@ def main():
     conn = config.connect_write(config.MARKET_DB)
     conn.executemany(
         "INSERT OR REPLACE INTO intl_index_daily "
-        "(trade_date,code,symbol,name,kind,close,pct_chg,source,updated_at,note) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [(d, c, sy, nm, k, cl, pc, src, datetime.datetime.now().isoformat(timespec="seconds"), nt)
-         for d, c, sy, nm, k, cl, pc, src, nt in rows])
+        "(trade_date,code,symbol,name,kind,close,pct_chg,source,note) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        rows)   # updated_at 交给表默认 CURRENT_TIMESTAMP（UTC，与同表其余序列同口径；原写本机时间带 T，烛照 NOTE-20261204-001 · 2026-12-03 Doctor 问答板 3A）
     conn.commit()
     logger.info(f"✅ intl_index_daily 写入/更新 {len(rows)} 行（三星/SK海力士）")
 

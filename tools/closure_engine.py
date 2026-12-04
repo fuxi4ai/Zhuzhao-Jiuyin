@@ -129,18 +129,89 @@ if _bad_canon or _bad_hint:
         "  → 同步 fetch_theme_etf.THEME_ETF 的键，或修正此处映射。")
 
 
-def load_alias(rc):
-    """sector_alias → [(alias, theme)] 按 alias 长度降序（最长匹配优先）"""
+# ── 别名平手规则（v3 · 2026-12-04 · NOTE-20261203-001；Doctor 问答板 2A 定、v2 复核后裁「收窄」）──────
+# 引擎 map_theme 与日报三栏卡 _incr_pick 共用 pick_alias：
+#   ① 不同别名之间：仍是原规则——更长者优先；同长度按 alias_pairs 里的先后（load_alias 产出＝先读表行序、后补充词，
+#      与改前完全一致）。
+#   ② 只有「同一别名字符串」登记在多个板块下时才启用平手规则，在这几个板块之间取：
+#      板块名（主线键）含该别名者优先 → 别名表词（alias）先于补充词（hint） → 主线键字符串升序（None 记为空串）。
+#      胜出的板块占该别名首次出现的位置（别名字符串在序列里的位置不变，只定它归哪个板块）。
+# v2 曾把 ② 用到所有同长度命中上，波及「数据中心/燃气轮机」「PCB/半导体」等 14 条与算力无关的信号，故收窄。
+#   ③ 钉住（v4）：PINNED_ALIASES 里的别名在同长度命中里排最前，且归到指定板块；更长的别名照样优先。
+_TIER_RANK = {"alias": 0, "hint": 1}
+
+# 钉住的别名 → sector_alias 的 canonical_name（经 CANON2THEME 换成主线键）。
+# Doctor 2026-12-03 裁定①：「算力」「AI算力」归 AI算力，从 `光模块/CPO` 行删掉这两个别名（GOTCHAS NOTE-20261203-001）。
+# 删掉后它们不再重复登记、② 不生效，在同长度里会按读表行序输给「芯片」「光伏」等（原来靠挂在第 1 行取胜），
+# 故在此显式钉住（2026-12-04 Doctor 选方案 b）。要加词须同时在别名表目标行登记，load_alias 会核对并提示。
+PINNED_ALIASES = {"算力": "AI算力", "AI算力": "AI算力"}
+_bad_pin = {a: c for a, c in PINNED_ALIASES.items() if CANON2THEME.get(c) is None}
+if _bad_pin:
+    raise SystemExit(f"❌ PINNED_ALIASES 的目标不在 CANON2THEME（或无锚）：{_bad_pin} → 修正为别名表里有锚的 canonical_name")
+PINNED_THEME = {a: CANON2THEME[c] for a, c in PINNED_ALIASES.items()}
+
+
+def dup_rank(pair):
+    """同一别名挂多个板块时的取舍键（只在别名字符串相同的候选之间比）；钉住的别名先看是否钉住的板块。"""
+    a, theme, tier = pair
+    t = theme or ""
+    return (0 if PINNED_THEME.get(a, t) == t else 1, 0 if (a and a in t) else 1, _TIER_RANK.get(tier, 9), t)
+
+
+def pick_alias(text, alias_pairs, skip=()):
+    """在 text 里取一个命中的 (alias, theme, tier)；无命中返回 None。skip＝要跳过的主线。
+    alias_pairs 的先后有意义（同长度不同别名按先后取，见上 ①）。"""
+    hits = [p for p in alias_pairs if p[0] and p[1] not in skip and p[0] in text]
+    if not hits:
+        return None
+    top = max(len(p[0]) for p in hits)
+    tops = [p for p in hits if len(p[0]) == top]
+    first = next((p[0] for p in tops if p[0] in PINNED_THEME), tops[0][0])   # 钉住的先取，否则按先后
+    return min((p for p in hits if p[0] == first), key=dup_rank)   # 同一字符串挂多板块时才有多个候选
+
+
+def alias_conflicts(alias_pairs):
+    """同一别名挂到两个及以上不同主线（含降级 None）→ {alias: [(theme, tier), ...]}"""
+    seen = defaultdict(set)
+    for a, theme, tier in alias_pairs:
+        seen[a].add((theme, tier))
+    out = {}
+    for a, s in seen.items():
+        if len({t for t, _ in s}) > 1:
+            out[a] = sorted(s, key=lambda x: (x[0] or "", x[1]))
+    return out
+
+
+def load_alias(rc, report=True):
+    """sector_alias + ENGINE_HINTS → [(alias, theme, tier)]，按 alias 长度降序（稳定排序：同长度保持先读表行序、后补充词）。
+    同一行内按表里写的顺序（不经集合，结果不随进程变）。
+    钉住的别名（PINNED_ALIASES）在同长度里排最前。
+    自检：同一别名挂多个主线时打印清单到 stderr；钉住的别名没在别名表目标行登记时也打印提示（都不拒绝运行）。"""
     pairs = []
     for canon, aliases in rc.execute("SELECT canonical_name, aliases FROM sector_alias"):
         theme = CANON2THEME.get(canon, "__UNKNOWN__")
         if theme == "__UNKNOWN__":
             continue
-        for a in {canon, *(x.strip() for x in (aliases or "").split(",") if x.strip())}:
+        for a in dict.fromkeys([canon, *(x.strip() for x in (aliases or "").split(",") if x.strip())]):
             pairs.append((a, theme, "alias"))
     for theme, words in ENGINE_HINTS.items():
         pairs.extend((w, theme, "hint") for w in words)
-    return sorted(pairs, key=lambda t: -len(t[0]))
+    pairs = sorted(dict.fromkeys(pairs), key=lambda p: (-len(p[0]), 0 if p[0] in PINNED_THEME else 1))
+    if report:
+        for a, th in PINNED_THEME.items():
+            if (a, th, "alias") not in pairs:
+                where = "仅剩引擎补充词" if (a, th, "hint") in pairs else "别名表与补充词都没有"
+                print(f"⚠️ 钉住别名「{a}」的目标「{PINNED_ALIASES[a]}」行在 sector_alias 里没有登记它（{where}）"
+                      f"——钉住可能失效，请在别名表目标行补登", file=_sys.stderr)
+        conf = alias_conflicts(pairs)
+        if conf:
+            lines = [f"⚠️ 别名自检：{len(conf)} 个别名挂在多个主线下（按平手规则取一个）："]
+            for a in sorted(conf):
+                win = min(((a, t, tier) for t, tier in conf[a]), key=dup_rank)
+                opts = "；".join(f"{t or '降级(None)'}[{tier}]" for t, tier in conf[a])
+                lines.append(f"  「{a}」→ {opts}  ⇒ 取 {win[1] or '降级(None)'}")
+            print("\n".join(lines), file=_sys.stderr)
+    return pairs
 
 
 # 金融主线只认 keyword 命中——正文里的「券商/银行」几乎都是信源描述
@@ -154,20 +225,18 @@ CONTENT_FALLBACK = {"半导体设备": "半导体/芯片/半导体材料"}
 
 def map_theme(kw_text, content_text, alias_pairs):
     """匹配优先级（2026-06-10 修正「晶科能源」被降级词「能源」子串劫持）：
-    ① keyword×有锚词 → ② keyword×降级词(None,如中东/能源) → ③ 正文×有锚词(金融除外) → ④ 未命中"""
-    anchored = [(a, t, tier) for a, t, tier in alias_pairs if t is not None]
-    downgrade = [(a, t, tier) for a, t, tier in alias_pairs if t is None]
-    for a, theme, tier in anchored:
-        if a and a in kw_text:
-            return theme, tier
-    for a, _t, tier in downgrade:
-        if a and a in kw_text:
-            return None, "downgrade"          # 故意无锚（覆盖洞主线）
-    for a, theme, tier in anchored:
-        if theme in KEYWORD_ONLY_THEMES:
-            continue
-        if a and a in content_text:
-            return CONTENT_FALLBACK.get(theme, theme), tier
+    ① keyword×有锚词 → ② keyword×降级词(None,如中东/能源) → ③ 正文×有锚词(金融除外) → ④ 未命中
+    每一层内多词命中时由 pick_alias 取一个（最长优先、同长度按先后；同一别名挂多板块时按平手规则）。"""
+    anchored = [p for p in alias_pairs if p[1] is not None]
+    downgrade = [p for p in alias_pairs if p[1] is None]
+    hit = pick_alias(kw_text, anchored)
+    if hit:
+        return hit[1], hit[2]
+    if pick_alias(kw_text, downgrade):
+        return None, "downgrade"          # 故意无锚（覆盖洞主线）
+    hit = pick_alias(content_text, anchored, skip=KEYWORD_ONLY_THEMES)
+    if hit:
+        return CONTENT_FALLBACK.get(hit[1], hit[1]), hit[2]
     return None, "unmatched"
 
 

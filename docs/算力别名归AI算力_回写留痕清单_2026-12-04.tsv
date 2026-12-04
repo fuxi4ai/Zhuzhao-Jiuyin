@@ -1,0 +1,75 @@
+table	id	kw	theme_A	status_A	theme_V4	status_V4	v4_flip	db_etf_anchor_now	db_gap_status_now
+industry_signals	28	需求爆发/AI算力	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	closing	1	光模块/CPO/光通信/光纤	dormant
+industry_signals	53	AI算力/英伟达	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	closing	1	光模块/CPO/光通信/光纤	dormant
+industry_signals	300	需求爆发/AI算力	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	380	需求爆发/华为算力	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	392	技术升级/AI算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	480	需求爆发/算力招标	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	527	事件催化/科技财报	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	544	算力招标	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	604	事件催化/AI算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	662	技术升级/AI算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	674	技术升级/AI算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	756	技术升级/算力优化	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	772	需求爆发/算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	dormant	1	光模块/CPO/光通信/光纤	closing
+industry_signals	793	技术升级/算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	dormant	1	光模块/CPO/光通信/光纤	closing
+industry_signals	799	需求爆发/算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	dormant	1	光模块/CPO/光通信/光纤	closing
+industry_signals	800	技术升级/算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	dormant	1	光模块/CPO/光通信/光纤	closing
+industry_signals	858	技术升级/AI算力	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	881	需求爆发/AI算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	927	先进封装|算力分配器	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	947	资金分歧|机构流入权重散户离场	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	952	科技-电力/算力协同	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	964	AI算力/token指数增长	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	984	阿里云算力卡涨价30%	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	992	第二周期延续/缩量磨底	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1001	需求爆发/AI算力	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	1036	华为升腾950放量	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1077	国产算力紧缺	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1086	TOKEN出海盈利模型	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1095	需求爆发	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1113	AI Agent算力需求	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1122	DeepSeek新模型	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1192	H200疑云规避NCP	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1201	供给侧协调去内卷	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1255	康波起点AI主线	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1330	AI利空误读·Token增速放缓=供给瓶颈非需求萎缩	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1362	交换机业绩大增	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1381	国产算力内需放量(超节点网络落地)	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+industry_signals	1383	2029国内算力采购1.44万亿(央视财经)	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+industry_signals	1409	中美算力鸿沟具象化·十万卡超节点机柜数千vs不足两百	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+industry_signals	1439	海外算力基本面依然强劲(鸿海获SpaceX大单·谷歌微软capex预期上调),但股价受情绪与拥挤度清理压制——基本面与股价背离	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1441	低位转型算力股遭游资追捧(威龙股份)——畏高情绪下寻低位补涨的投机心态	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1460	AI卖水人	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1478	7/30-31美股科技巨头财报+资本开支指引→A股算力情绪参照	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1506	算力需求增速远超供给增速→敢于高资本投入购设备的企业盈利确定性更强;发改委算力网建设新增4万亿投资表态	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1511	'K型经济'(科技向上/传统向下)+PMI双落荣枯线下+国企营收下滑→或触发类2015供给侧改革式大规模政策刺激;4万亿算力网=先行指标	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1512	韩国KOSPI单日暴涨17%+外资巨额净买入三星电子/SK海力士→全球聪明资金'科技牛市未终结'共识·A股调整=情绪资金面错杀	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1524	协创数据公告显示下游疯狂打钱=印证算力紧缺现状；利通电子/行云科技等标的表现活跃	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1540	寒武纪中报营收60亿/归母净利23.1亿大幅超预期·预付款项与存货高企=供应链优势扩大；算力租赁商业闭环验证（升腾vs GB300·价格战下仍盈利）	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1545	SpaceX发射频率增加→映射分歧：交易capex逻辑→利好AI算力链；交易发射任务本身→利好航天材料（如西部材料）	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1572	DeepSeek推理服务涨价至忙时27元/百万Token·回本周期5-6年→1.2年·毛利率282%	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1626	小米发布「玄界」家族三款芯片（O3移动端/O100 3D晶圆级堆叠桌面/D100高算力自驾）→验证端侧AI加速	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1738	液冷电源走出宏盛股份新龙头·算力散热需求下细分重新定价	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1834	全球算力capex 2026约1.2万亿·2027预计1.4万亿增速下行	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	open	1	光模块/CPO/光通信/光纤	dormant
+industry_signals	1853	美银调查：AI大厂削减capex比例14%→30%·45%认为2027将现AI泡沫	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+industry_signals	1894	SpaceX Q3 AI业务收入76亿美元·同比+830%·2027年算力目标上修13GW+	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+industry_signals	1916	Anthropic披露IPO招股书·计划登陆纳斯达克：上半年收入同比增长1000%-1300%·Q2约115亿美元·Q3约168亿美元·Q4预计再增长·最高速增	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1976	摩根大通：电网现代化是跨党派共识·资本开支增长不变；摩根士丹利：德州州长选举结果加剧美国电力短缺或致2028年算力基础设施缺口	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1994	星舰回收成功→外溢太空光伏（太空算力电力核心方案）	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	1996	国内CSP订购约600万张RTX Pro5500（约700亿美元）大概率交不出→国产算力需求；阿里/腾讯整机柜招标	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+industry_signals	2035	美商务部拟将AI监管延伸至远程算力·对新加坡/马来西亚/泰国/印尼/挪威/巴西/南非7国强化许可审查·涉Blackwell及以上·最快本月公布	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	2048	Anthropic纳斯达克IPO 11-19·估值约1万亿·或上市即破发·刚性算力支付vs收入矛盾	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	2055	美BIS临时最终规则11-16公布·11-19生效：远程算力访问纳入管制（1200万TPP需美备案≈758张H100/333张B200）+16/14nm以下逻辑	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	2064	特高压设备招标：今年前4批约329亿·超2025全年220亿；年底第5批2条线路单条换流阀金额40亿元以上	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	2105	中国移动招标5个标包·供应商不同但芯片几乎都指向华为昇腾；国内成体系做算力的仍是移动、电信	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	2106	学习时报：算力供给避免一哄而上·通用低功率机柜过剩风险·高端智能卡供不应求；城投扎堆、园林施工公司成立算力业务·路径像光伏	光模块/CPO/光通信/光纤	closing	AI算力/AI硬件/科技硬件	closing	0	光模块/CPO/光通信/光纤	closing
+industry_signals	2131	国产算力已进入「人尽皆知、人人认可」明牌阶段：最高标集团集中于国产算力（一个六板、两个五板·常山北明最强·证通电子/拓维信息第二梯队互相卡位）·首阴反包、断板反	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+industry_signals	2132	DeepSeek开源推理框架·适配昇腾950DT·单流输出138token；叠加海外算力消息	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+industry_signals	2133	电力是华为算力温度计：电力重新被拉起往往意味华为算力这一波进入深水区或靠后阶段；电力内部分游资活跃线（豫能控股/金开新能/乐山电力·12月—3月常活跃）与机构真	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+industry_signals	2143	国产算力、芯片延续轮动「涨一天歇一天」；最高标常山北明6板走出T字板（与昨日推演一致）	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+yuantu_buy_signals	8	concept_ChinaAIComputingShortage2026 中国AI算力短缺迫使企业配给服务（2026年）	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+yuantu_buy_signals	26	concept_ComputingPowerPriceSurge2026H1 2026上半年算力价格上涨影响	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+yuantu_buy_signals	6886	concept_ComputingGrowthConstraints 算力增长制约因素	光模块/CPO/光通信/光纤	open	AI算力/AI硬件/科技硬件	open	0	光模块/CPO/光通信/光纤	open
+yuantu_buy_signals	6947	concept_ComputingPowerSupplyGap20272028 算力供需不平衡（2027-2028）	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant
+yuantu_buy_signals	7019	concept_DomesticComputingSupplyBottleneckLogic 国产算力供给瓶颈逻辑	光模块/CPO/光通信/光纤	dormant	AI算力/AI硬件/科技硬件	dormant	0	光模块/CPO/光通信/光纤	dormant

@@ -1,0 +1,27 @@
+node_id	name	theme_before	layer_before	theme_after	layer_after	suanli_where
+company_SPIL	矽品精密	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+product_Advantest_93K	爱德万93K系列测试机	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+product_Teradyne_UltraFlexPlus	泰瑞达UltraFlex Plus测试机	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_PackagingOut_TestIn	封装在外测试在内	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_ChinaTelecomAIComputeInvestment	中国电信算力投入	半导体/芯片/半导体材料	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_ChinaMobileTokenBidding2026Jul	中国移动Token招标（2026年7月）	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_StarshipLaunchCost	Starship发射成本下降期权	商业航天/卫星	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_DomesticAIChipDemand2027E	国产AI芯片需求2027展望	半导体/芯片/半导体材料	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_WeiceKunlunxinTestShare	伟测获昆仑芯约60%测试产能份额	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_DomesticAIComputingSupplyRate2026	2026年国产算力卡实际交付占比	半导体/芯片/半导体材料	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_SpaceAIDCRadiationHardeningChallenge	太空算力芯片抗辐射加固挑战	半导体/芯片/半导体材料	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_DomesticSpaceComputingSatelliteSchedule	国内太空算力卫星发展节奏	商业航天/卫星	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_SpaceXSatelliteBatchLaunchPlan	SpaceX小批量算力卫星发射计划	商业航天/卫星	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_XuntianQianheConstellation	巡天千河星座	商业航天/卫星	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+company_GuoxingYuhang	国星宇航	商业航天/卫星	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+company_ShanghaiXingShuTianSuan	上海星枢天算	商业航天/卫星	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_SpaceAISatelliteSpec	Starcloud 全尺寸 AI 算力卫星（规划）	商业航天/卫星	名称	AI算力/AI硬件/科技硬件	名称	名称
+company_Lightelligence	曦智科技	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_ThirdPartyTestH2PeakSeason2026	2026年下半年第三方测试旺季	半导体/芯片/半导体材料	邻居节点	AI算力/AI硬件/科技硬件	邻居节点	说明或邻居
+concept_ComputingPowerChipTestDemandGrowth2026H2	算力芯片测试需求增长	半导体/芯片/半导体材料	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_CambriconNPU	寒武纪算力芯片	半导体/芯片/半导体材料	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_AlibabaHighEndChipShortage	阿里云高端芯片供给瓶颈	半导体/芯片/半导体材料	名称	AI算力/AI硬件/科技硬件	名称	名称
+concept_LensTechnologyTGVProgress	蓝思科技TGV进展	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_InternationalCard	国际卡	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_ABFFilmOrderLandingTrigger	ABF膜订单落地触发条件	半导体/芯片/半导体材料	说明文字	AI算力/AI硬件/科技硬件	说明文字	说明或邻居
+concept_DomesticAIComputeTopThree2026	国产算力前三格局（寒武纪/昆仑芯/海光）	半导体/芯片/半导体材料	名称	AI算力/AI硬件/科技硬件	名称	名称
