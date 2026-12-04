@@ -26,6 +26,17 @@ KEJIAN_EXTS = {".pdf", ".doc", ".docx"}
 RECAP_DB = Path(config.RECAP_DB)
 RAW_DIR = Path(config.RAW_RECAP_DIR)
 
+class RawDirMissing(RuntimeError):
+    """Raw-Recap 目录不存在或不是目录（ERR-20261203-001）：不得当成「零个课件」。"""
+
+
+def _require_raw_dir():
+    if not RAW_DIR.is_dir():
+        raise RawDirMissing(
+            f"Raw-Recap 目录不存在或不是目录：{RAW_DIR}\n"
+            "  → 设了 ZZJY_DATABASE_ROOT 指向只放库副本的临时根时，另设 ZZJY_RAW_RECAP_DIR 指向真实课件目录。")
+
+
 def _md5(p):
     h = hashlib.md5()
     with open(p, "rb") as f:
@@ -51,9 +62,10 @@ def _processed_map(db):
         con.close()
 
 def scan():
+    _require_raw_dir()  # 目录缺失≠目录为空：缺失即报错（ERR-20261203-001）
     proc = _processed_map(RECAP_DB)
     new, changed, unchanged, undated = [], [], [], []
-    files = sorted(p for p in RAW_DIR.iterdir() if p.is_file() and p.suffix.lower() in KEJIAN_EXTS) if RAW_DIR.exists() else []
+    files = sorted(p for p in RAW_DIR.iterdir() if p.is_file() and p.suffix.lower() in KEJIAN_EXTS)
     for p in files:
         name = p.name
         h = _md5(p)
@@ -98,8 +110,9 @@ def record(filenames):
 
 def prune(apply=False):
     """删 processed_kejian 中「登记但文件已不在 Raw-Recap」的陈旧记录。dry-run 默认；--apply 才写库（Mac）。"""
+    _require_raw_dir()  # 目录缺失时不得把全部登记当陈旧（ERR-20261203-001）
     proc = _processed_map(RECAP_DB)
-    existing = {p.name for p in RAW_DIR.iterdir() if p.is_file()} if RAW_DIR.exists() else set()
+    existing = {p.name for p in RAW_DIR.iterdir() if p.is_file()}
     stale = sorted(fn for fn in proc if fn not in existing)
     if not stale:
         print("processed_kejian 无陈旧记录（登记的课件文件都还在）")
@@ -110,6 +123,10 @@ def prune(apply=False):
     if not apply:
         print("（dry-run·未删；加 --apply 实删）")
         return 0
+    if len(stale) == len(proc):
+        # 闸：待删＝全部登记，几乎必是根指错（ERR-20261203-001）；真要清空请人工核后手删
+        print(f"❌ 拒绝执行：待删 {len(stale)} 条＝全部登记，疑似 Raw-Recap 根指错（{RAW_DIR}）。未写库。")
+        return 3
     if not RECAP_DB.exists():
         print(f"❌ recap.db 不存在：{RECAP_DB}"); return 2
     con = config.connect_write(str(RECAP_DB))
@@ -130,6 +147,14 @@ def main():
     pp = sub.add_parser("prune", help="删登记但文件已不在的陈旧记录（dry-run 默认）")
     pp.add_argument("--apply", action="store_true", help="实删（写库·Mac）")
     a = ap.parse_args()
+    try:
+        return _dispatch(a)
+    except RawDirMissing as e:
+        print(f"❌ {e}", file=sys.stderr)
+        return 2
+
+
+def _dispatch(a):
 
     if a.cmd in (None, "scan"):
         r = scan()
