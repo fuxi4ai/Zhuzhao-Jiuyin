@@ -79,6 +79,21 @@ STALE_POLICY = {
 GAP_WINDOW = 40
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gap_check import gap_days  # noqa: E402
+try:                                    # 守卫缺失或坏掉不得拖垮整班（2026-12-04 独立复验报出）
+    from dns_guard import DnsGuard  # noqa: E402
+except Exception:
+    DnsGuard = None
+
+# ── DNS 守卫（ERR-20260922-001 · 2026-12-04 加）────────────────────────────────
+# 取数步开跑前探所依赖域名的解析；失败则当刻落取证（logs/dns_forensics_YYYYMMDD.log）并按退避
+# 等待重探，全班共用一份预算（合计 300 秒，见 ops/dns_guard.py），用尽即放行。
+# 只决定「等不等」：不重跑步骤、不改任何步骤的成败、不改退出码与 STALE_POLICY 判定。
+# `_guard` 只在作为入口程序运行时才建（见文件末尾）；被回归夹具 exec 装载时为 None ⇒ 守卫不介入。
+_guard = None
+H_TUSHARE_HTTP = ("api.tushare.pro",)                    # ingest_stock_daily / fetch_ks50_index（urllib 直连）
+H_TUSHARE_SDK  = ("api.waditu.com",)                     # tushare SDK（theme_etf / market_amount / limit_list / margin）
+H_EASTMONEY    = ("datacenter-web.eastmoney.com",)       # akshare 东财（guarantee_ratio）
+H_YAHOO        = ("query1.finance.yahoo.com",)           # intl_index / kr_stocks
 
 _logf = open(LOG, "a", encoding="utf-8", buffering=1)
 def log(msg):
@@ -103,6 +118,15 @@ def run(name, args, cwd, timeout=None):
         return True
     log(f"❌ {name} 失败 (exit {p.returncode})（详见上方日志）")
     return False
+
+def run_net(name, args, cwd, hosts, timeout=None):
+    """先过 DNS 守卫再照常 run()。返回值就是 run() 的返回值——守卫不重跑、不改成败。"""
+    if _guard is not None:
+        _guard.ensure(name, hosts)
+    r = run(name, args, cwd, timeout)
+    if not r and _guard is not None:
+        _guard.after_failure(name, hosts)
+    return r
 
 # ── 状态戳追加式（NOTE-20260922-002 · Doctor 2026-10-23 批）──────────────────
 # 旧 open(STATUS,"w") 覆盖写只留最后一行——同日重跑（手工补跑/kickstart）会把当天的
@@ -141,18 +165,18 @@ def main():
     log(f"四表 --from={FROM}（theme_etf/market_amount/limit_list/margin · 回看 7 天，去重幂等）")
     ok = True
     # ① 公共层锚点大表（FUSE 下最易丢的就是它）
-    ok &= run("stock_daily 落库", [os.path.join(ZZ, "ops/ingest_stock_daily.py")], ZZ)
+    ok &= run_net("stock_daily 落库", [os.path.join(ZZ, "ops/ingest_stock_daily.py")], ZZ, H_TUSHARE_HTTP)
     # ② 句芒派生（只填空不覆盖）
     ok &= run("aggregate_derived", [os.path.join(JQ, "aggregate_derived.py")], JQ)
     ok &= run("fill_index_north",  [os.path.join(JQ, "fill_index_north.py")], JQ)
     # 科创50 指数日线 → cn_index_daily（2026-10-13 Doctor 裁「取数器集成进 marketdata 班」：
     #   V1 仓位管理策略日更信号器消费 KS50 收盘；本步即提示器取数器的 KS50 腿迁入市场班）
-    ok &= run("ks50_index",   [os.path.join(JQ, "fetch_ks50_index.py"), "--from", FROM], JQ)
+    ok &= run_net("ks50_index",   [os.path.join(JQ, "fetch_ks50_index.py"), "--from", FROM], JQ, H_TUSHARE_HTTP)
     # ③ 烛照五表
-    ok &= run("theme_etf",    [os.path.join(ZZ, "scripts/fetch_theme_etf.py"),     "--from", FROM], ZZ)
-    ok &= run("market_amount",[os.path.join(ZZ, "scripts/fetch_market_amount.py"), "--from", FROM], ZZ)
-    ok &= run("limit_list",   [os.path.join(ZZ, "scripts/fetch_limit_list.py"),    "--from", FROM], ZZ)
-    ok &= run("margin",       [os.path.join(ZZ, "scripts/fetch_margin.py"),        "--from", FROM], ZZ)
+    ok &= run_net("theme_etf",    [os.path.join(ZZ, "scripts/fetch_theme_etf.py"),     "--from", FROM], ZZ, H_TUSHARE_SDK)
+    ok &= run_net("market_amount",[os.path.join(ZZ, "scripts/fetch_market_amount.py"), "--from", FROM], ZZ, H_TUSHARE_SDK)
+    ok &= run_net("limit_list",   [os.path.join(ZZ, "scripts/fetch_limit_list.py"),    "--from", FROM], ZZ, H_TUSHARE_SDK)
+    ok &= run_net("margin",       [os.path.join(ZZ, "scripts/fetch_margin.py"),        "--from", FROM], ZZ, H_TUSHARE_SDK)
     # R 值（全市场平均维持担保比例）→ margin_guarantee_ratio。走 akshare 东财、非 tushare，参数是 --fetch 不是 --from。
     # 2026-08-01 补：此前该表**没有任何主人**——日更步骤只写在一份从未生效的 SKILL 里（落在
     #   ~/Documents/Claude/Scheduled/ 那棵调度器不读的树上，见 [[通用教训]] G-X118），
@@ -162,9 +186,9 @@ def main():
     #   而下游 build_risk_daily.py 已有 R 陈旧护栏（>3 交易日页面标 ⚠、>10 交易日 buffer 降参考）。
     #   并进 ok 会让一条已知偶发的网络腿把整个 launchd job 标 FAIL，造成告警疲劳、反而掩盖真问题。
     #   失败仍由 run() 打 ❌ 进日志，看得见；停更由下游护栏兜底。
-    run("guarantee_ratio", [os.path.join(ZZ, "scripts/fetch_guarantee_ratio.py"), "--fetch"], ZZ)
-    ok &= run("intl_index",   [os.path.join(ZZ, "scripts/fetch_intl_index.py")], ZZ)
-    ok &= run("kr_stocks",    [os.path.join(ZZ, "scripts/fetch_kr_stocks.py")], ZZ)
+    run_net("guarantee_ratio", [os.path.join(ZZ, "scripts/fetch_guarantee_ratio.py"), "--fetch"], ZZ, H_EASTMONEY)
+    ok &= run_net("intl_index",   [os.path.join(ZZ, "scripts/fetch_intl_index.py")], ZZ, H_YAHOO)
+    ok &= run_net("kr_stocks",    [os.path.join(ZZ, "scripts/fetch_kr_stocks.py")], ZZ, H_YAHOO)
 
     # ③b 原句芒云端班（market-data-daily-update）独写的腿迁入本入口（2026-12-02 Doctor 批 ·
     #   写者收敛首批；方案见 Event-Attribution-Ledger/records/写者收敛与库职责划分-执行方案-2026-12-02.md）。
@@ -362,4 +386,12 @@ def main():
     return 1
 
 if __name__ == "__main__":
+    try:
+        if DnsGuard is None:
+            log("⚠ DNS 守卫未能载入（ops/dns_guard.py 缺失或有错），本班不带守卫照常跑")
+        else:
+            _guard = DnsGuard(log, os.path.join(LOGDIR, f"dns_forensics_{datetime.now():%Y%m%d}.log"))
+    except Exception as e:
+        _guard = None
+        log(f"⚠ DNS 守卫初始化失败（已忽略，本班不带守卫照常跑）：{e}")
     sys.exit(main())
