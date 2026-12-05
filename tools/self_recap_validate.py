@@ -5,8 +5,11 @@
 
 管四件事：
   1. 每条记录字段齐全，取值在词表内；
-  2. 日期、时刻、数值是真的：交易日是真实日期，写记录的时刻带时区，证据的日期不晚于写记录的时刻，
-     数值不是 NaN 或无穷大，记录绑定的输入包就是同一交易日的那一份；
+  2. 日期、时刻、数值是真的：交易日是真实日期，写记录的时刻带时区且不早于当日 A 股收盘，
+     每条证据按来源的时区与收盘时刻算出最早可得时点，不晚于写记录的时刻；A 股收盘后才可得的证据
+     要标「盘后跟踪」，不作当日方向依据；数值不是 NaN 或无穷大；记录绑定的输入包是同一交易日的那一份，
+     且生成时刻不晚于写记录的时刻；
+  2b. 上一期的每条记录有且只有一个去向；
   3. 证据只来自独立来源：行情库的行情表、同目录输入包、网址，不指向课件、课件派生表、复盘库；
   4. 已裁定舍弃的东西（均线闸门、成数与仓位百分比、成交额阈值、固定天数止损、课件周期与涨停类依据）
      不出现在记录的任何文字里——包括证据的备注、local_only、no_change_note。
@@ -15,14 +18,19 @@
 
 边界：第 4 项按字面拦常见写法，拦不住所有改写。校验通过只说明格式与来源合规，
 不说明证据足以支撑判断；那一步要人读。（V.V. 2026-11-17 复核 · EAL 工作日志）
+
+2026-12-04 按 V.V.《差额复核返修清单》（2026-11-18）改：去掉「只有日期的证据放宽一天」，
+改为按来源时区与实际可得时点比较；输入包生成时刻进绑定；承接逐项查冲突。记录格式升为 3。
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse, datetime, hashlib, json, math, re, unicodedata
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-SCHEMA_VERSION = 2          # 1 是 2026-11-17 复核前的写法，本版不校验
-INPUT_SCHEMAS = {1, 2}
+SCHEMA_VERSION = 3          # 3：证据按来源可得时点核、盘后跟踪证据要标明、承接一对一（2026-12-04）
+LEGACY_SCHEMAS = {1, 2}     # 1 是 2026-11-17 复核前的写法，2 是 2026-11-17 至 12-03 的写法；本版都不校验
+INPUT_SCHEMAS = {1, 2, 3}
 SESSIONS = {"盘后"}
 CARDS = {"卡一", "卡二", "卡三", "卡四", "卡五", "卡六", "卡七"}
 # 锚相对对象的关系。「本地确认」是流程里的一步（local_confirmation 字段），不是锚的角色
@@ -38,6 +46,56 @@ TRANSMISSION = {"已核", "部分已核", "未核", "不适用"}
 # Doctor 裁定自复盘只提示方向，所以这里没有那一档
 STAGES = {"观察", "条件草案"}
 CARRY_OUTCOMES = {"已结", "搁置"}
+# 证据相对 A 股当日收盘的位置。不写等于「收盘前可得」；收盘后才可得的必须写「盘后跟踪」
+PHASES = {"收盘前可得", "盘后跟踪"}
+
+# ── 证据来源登记表 ──────────────────────────────────────────────────────────
+# 「最早可得时点」是从证据的来源推出来的，所以来源只认登记在册的写法：表、代码、路径逐段按白名单核，
+# 认不出的一律报错，不猜。2026-12-04 三轮独立复验表明，先放行再拦「常见的错写法」拦不住。
+_SH, _NY, _SEOUL = ZoneInfo("Asia/Shanghai"), ZoneInfo("America/New_York"), ZoneInfo("Asia/Seoul")
+_A_CLOSE = datetime.time(15, 0)
+_US_CLOSE = datetime.time(16, 0)
+_A_CODE = r"[0-9]{6}\.(?:SH|SZ|BJ)"
+_US_CODE = r"[A-Z]{1,6}(?:[.\-][A-Z]{1,2})?"
+# 表 → (代码写法；None 表示不带代码, 时区, 时点规则)
+#   "close"  当日收盘即可得（收盘语义的行情）
+#   "after"  当日的数要到当地当日结束之后才有，具体几点说不准（两融、流动性、宏观、北向、国债收益率）
+#   "known"  事先就公布的（交易日历）
+_TABLES = {
+    "daily_market":           (None, _SH, "close"),
+    "market_amount_daily":    (None, _SH, "close"),
+    "theme_etf_daily":        (_A_CODE + r"(?:\+" + _A_CODE + r")*", _SH, "close"),
+    "cn_index_daily":         (_A_CODE, _SH, "close"),
+    "stock_daily":            (_A_CODE + r"|ALL", _SH, "close"),
+    "us_anchor_daily":        (_US_CODE, _NY, "close"),
+    "intl_index_daily":       (r"[A-Z0-9_]+", None, None),          # 逐个代码另查 _INTL
+    "north_flow":             (None, _SH, "after"),
+    "margin_daily":           (None, _SH, "after"),
+    "margin_guarantee_ratio": (None, _SH, "after"),
+    # 下面三张表的代码是序列名，逐个登记（与库里实有的序列对齐，有测试守着）：只按字符集核的话，
+    # 序列名里可以藏别的东西（第四轮独立复验）
+    "cn_liquidity_daily":     ("|".join(("cgb_1y", "dr001", "dr007", "etf_count", "etf_net_creation", "fdr001", "fdr007",
+                                         "govbond_fetch_ok", "govbond_settle_local", "govbond_settle_treasury",
+                                         "margin_buy", "ncd_aaa_1y", "omo_rr_14d", "omo_rr_7d", "omo_rr_on", "rr_rate_7d",
+                                         "rr_rate_on", "tax_deadline", "usdcnh_spot", "usdcny_mid", "usdcny_swap_1y")),
+                               _SH, "after"),
+    "cn_macro_monthly":       ("cpi_yoy|m1_yoy|m2_yoy|ppi_yoy|sf_inc_month|sf_stock_yoy", _SH, "after"),   # 日期写发布日
+    "fred_ust_daily":         ("DFII10|THREEFYTP10", _NY, "after"),
+    "trade_cal":              (None, _SH, "known"),
+}
+# intl_index_daily 的代码逐个登记（与 scripts/fetch_intl_index.py 的 INDICES、fetch_kr_stocks.py 对齐，有测试守着）。
+# "snapshot"：期货、收益率是取数时点快照，日期说明不了几点取的；标的日期按纽约算，最早也要等到纽约那一天开始
+_INTL = {c: (_NY, "close") for c in ("NASDAQ", "NVDA", "AVGO", "LITE", "SPCX", "SOX", "GOOG", "MU", "COHR", "CRWV", "ANT",
+                                    "KR_PROXY")}                    # KR_PROXY 是在美国上市的韩国 ETF
+_INTL.update({c: (_SEOUL, "close") for c in ("KR_HYNIX", "KR_SAMSUNG")})
+_INTL.update({c: (_NY, "snapshot") for c in ("JP_FUT", "BRENT")})
+# 收益率指数只在纽约白天有读数：当日行最早也要等纽约开盘，必在 A 股当日收盘之后
+_INTL.update({c: (_NY, "snapshot_day") for c in ("US10Y", "US30Y")})
+_CLOSE_TIME = {_SH: _A_CLOSE, _NY: _US_CLOSE, _SEOUL: datetime.time(15, 30)}
+_MD_REF = re.compile(r"market_data\.db:([a-z_]+)(?::([^:\s]+))?:(\d{8})")
+_INPUTS_LOCAL = re.compile(r"inputs\.json:local\.(?:market|windows|themes\[([^\[\]\s]+)\])")
+_INPUTS_EXTERNAL = re.compile(r"inputs\.json:external(?:[.\[]\S*)?")
+_OTHER_REF = {"eal": re.compile(r"eal:\S.*"), "yuantu": re.compile(r"yuantu:\S.*")}
 
 # 行情库里可以当证据引用的表。涨停名单、新股表不在内
 MARKET_TABLES = {"daily_market", "theme_etf_daily", "us_anchor_daily", "intl_index_daily", "cn_index_daily",
@@ -118,12 +176,124 @@ def _parse_when(s):
     return t.astimezone(datetime.timezone.utc).date(), t
 
 
-def _not_after(when, limit):
-    """when 是否不晚于 limit（都是 _parse_when 的结果；limit 带时刻）。只有日期的，按日期比，放宽一天以容时区。"""
+def a_close(trade_date):
+    """A 股 trade_date（date）当日收盘的时刻。"""
+    return datetime.datetime.combine(trade_date, _A_CLOSE, _SH)
+
+
+def _fmt(t):
+    return t.astimezone(_SH).strftime("%Y-%m-%d %H:%M 北京时间")
+
+
+def _plain(s):
+    """去掉全角、大小写、空白与不可见字符之后的文字，用来认「换了写法的同一个词」。"""
+    s = unicodedata.normalize("NFKC", s)
+    return "".join(ch for ch in s if unicodedata.category(ch) not in ("Cf", "Cc", "Zs", "Zl", "Zp")).lower()
+
+
+def source_of(e, td=None, pack=None, pack_obs=None):
+    """认出一条证据的来源。返回 (错误列表, 下限时刻或 None, 时点是否确知, 说明)。
+    下限：这条证据不可能早于它被看到的时刻。确知＝来源有明确的收盘时刻，下限就是可得时点；
+    不确知＝只知道不早于下限，具体要写作者用 available_at 写明，否则按最保守的算。
+    td 为交易日（date），pack 为已解析的输入包，pack_obs 为它的生成时刻。"""
+    kind, ref = e.get("kind"), e.get("ref")
+    when = _parse_when(e.get("asof"))
+    if not isinstance(ref, str) or when is None:
+        return [], None, False, ""
     d, t = when
-    if t is not None:
-        return t <= limit[1]
-    return d <= limit[0] + datetime.timedelta(days=1)
+    if kind == "market_data":
+        m = _MD_REF.fullmatch(ref)
+        rule = _TABLES.get(m.group(1)) if m else None
+        rd = _parse_when(m.group(3)) if m else None
+        if not m or rule is None or rd is None:
+            return [".ref: kind=market_data 时须写成 market_data.db:<行情表>:<代码>:<YYYYMMDD>，末段是真实日期、"
+                    f"后面不再跟别的，表须在登记表内（{sorted(_TABLES)}）"], None, False, ""
+        table, code = m.group(1), m.group(2)
+        pat, tz, mode = rule
+        errs = []
+        if pat is None and code is not None:
+            errs.append(f".ref: {table} 一天只有一行，不带代码，写成 market_data.db:{table}:<YYYYMMDD>")
+        elif pat is not None and (code is None or not re.fullmatch(pat, code)):
+            errs.append(f".ref: {table} 的代码写法不对（{code}）——照库里的写法抄，区分大小写")
+        elif table == "intl_index_daily":
+            if code not in _INTL:
+                errs.append(f".ref: 不认识的代码 {code}——intl_index_daily 的代码逐个登记在校验器的 _INTL 里，"
+                            "新加的先登记它的时区与是否收盘语义")
+            else:
+                tz, mode = _INTL[code]
+        if t is not None:
+            errs.append(".asof: 行情证据的 asof 只写日期，与 ref 末段一致；实际读到它的时刻写在 available_at")
+        elif rd[0] != d:
+            errs.append(f".asof: 与 ref 里写的日期 {rd[0]:%Y%m%d} 不一致")
+        if errs:
+            return errs, None, False, ""
+        day = rd[0]
+        if mode == "close":
+            return [], datetime.datetime.combine(day, _CLOSE_TIME[tz], tz), True, "来源收盘时刻"
+        if mode in ("snapshot", "snapshot_day"):
+            start = datetime.time(9, 30) if mode == "snapshot_day" else datetime.time(0)
+            return [], datetime.datetime.combine(day, start, tz), False, "取数时点快照，几点取的说不准"
+        if mode == "after":
+            return [], datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time(0), tz), False, \
+                "这张表当日的数要到当日结束之后才有，几点说不准"
+        return [], None, True, "事先公布"
+    if kind == "inputs":
+        m = _INPUTS_LOCAL.fullmatch(ref)
+        if m:
+            errs = []
+            if t is not None or (td is not None and d != td):
+                errs.append(".asof: local 块是交易日当天收盘的口径，asof 只写交易日那一天的日期")
+            if m.group(1) is not None and isinstance(pack, dict):
+                names = {x.get("theme") for x in (pack.get("local") or {}).get("themes") or [] if isinstance(x, dict)}
+                if m.group(1) not in names:
+                    errs.append(f".ref: 输入包的 local.themes 里没有「{m.group(1)}」")
+            return errs, datetime.datetime.combine(d, _A_CLOSE, _SH), True, "local 块是 A 股当日收盘口径"
+        if _INPUTS_EXTERNAL.fullmatch(ref):
+            errs = []
+            if pack_obs is not None and t is None and \
+                    datetime.datetime.combine(d, datetime.time(0), datetime.timezone.utc) - datetime.timedelta(hours=14) > pack_obs:
+                errs.append(".asof: 晚于输入包的生成时刻，输入包里不可能有这一天的数")
+            if pack_obs is not None:      # 至少晚于收盘一秒：external 一律是盘后
+                floor = pack_obs if td is None else max(pack_obs, a_close(td) + datetime.timedelta(seconds=1))
+                return errs, floor, True, "external 块是输入包生成时刻的最新行"
+            return errs, None, False, "external 块（没有输入包可核，按最保守的算）"
+        return [".ref: kind=inputs 时只认 inputs.json:local.market、inputs.json:local.windows、"
+                "inputs.json:local.themes[<主线名>]、inputs.json:external…"], None, False, ""
+    # 网址、EAL、渊图：来源时点本来就说不准，写作者用 asof 的时刻或 available_at 写明。
+    # 但它们不能拿来装行情库或输入包的读数——那两类的时点是登记表管的
+    errs = []
+    if kind in _OTHER_REF and not _OTHER_REF[kind].fullmatch(ref):
+        errs.append(f".ref: kind={kind} 时须写成 {kind}:<能找回原件的路径或编号>")
+    plain = _plain(ref)
+    if any(w in plain for w in ("market_data", "marketdata", "inputs.json", "inputsjson", "行情库", "输入包")) \
+            or any(tname in plain for tname in _TABLES):
+        errs.append(".kind: ref 指向行情库或输入包（或提到了行情表名）时，kind 要写 market_data 或 inputs，不能换成别的 kind")
+    return errs, None, False, "来源可得时点不明"
+
+
+def evidence_available(e, td=None, pack=None, pack_obs=None):
+    """这条证据最早什么时候可能被看到。返回 (时刻, 是否确知, 说明)；来源认不出或 asof 认不出返回 None。
+    时点确知的来源：就是下限，asof 或 available_at 写得再早也盖不掉。
+    不确知的来源：用 asof 的时刻或 available_at（不得早于下限）；都没有，就按「该日在地球上最后结束的
+    地方也已结束」计，即次日 12:00 协调世界时。"""
+    when = _parse_when(e.get("asof"))
+    errs, floor, sure, why = source_of(e, td, pack, pack_obs)
+    if when is None or errs:
+        return None
+    d, t = when
+    if sure:
+        if floor is None:                               # 事先公布的
+            return datetime.datetime.combine(d, datetime.time(0), datetime.timezone.utc) - datetime.timedelta(days=366), True, why
+        return floor, True, why
+    av = _parse_when(e.get("available_at")) if e.get("available_at") is not None else None
+    stated, how = (t, "asof 带时刻") if t is not None else \
+                  ((av[1], "available_at") if av is not None and av[1] is not None else (None, ""))
+    if stated is not None:
+        return (stated, True, how) if floor is None or stated >= floor else (floor, True, why)
+    end = datetime.datetime.combine(d + datetime.timedelta(days=1), datetime.time(12, 0), datetime.timezone.utc)
+    if floor is not None and floor > end:
+        end = floor
+    return end, False, f"只有日期，{why or '来源可得时点不明'}，按该日结束计"
 
 
 def _load_json_strict(text):
@@ -147,6 +317,34 @@ def previous_period(root, trade_date):
     return None, set()
 
 
+def _check_carry_conflicts(doc, recs, errs):
+    """一个上一期 id 只能有一个去向。逐项查，不先聚合成集合：
+    聚合以后，同一个 id 列两次（同状态或互斥状态）、被两条记录重复承接，都看不出来。"""
+    uses = {}
+    for i, r in enumerate(recs):
+        if isinstance(r, dict) and isinstance(r.get("prior"), dict) and r["prior"].get("ref"):
+            uses.setdefault(str(r["prior"]["ref"]), []).append((f"records[{i}]({r.get('id')}).prior.ref", "接续"))
+    co = doc.get("carried_over")
+    for j, c in enumerate(co if isinstance(co, list) else []):
+        if isinstance(c, dict) and c.get("ref"):
+            uses.setdefault(str(c["ref"]), []).append((f"doc.carried_over[{j}]", str(c.get("outcome"))))
+    for ref, u in sorted(uses.items()):
+        if len(u) < 2:
+            continue
+        outs = [o for _, o in u]
+        n_link = outs.count("接续")
+        closed = [o for o in outs if o != "接续"]
+        why = []
+        if n_link > 1:
+            why.append(f"被 {n_link} 条记录重复承接")
+        if n_link and closed:
+            why.append("已被本期记录接上，不要再列为已结或搁置")
+        if len(closed) > 1:
+            why.append("在 carried_over 里" + ("重复列出同一去向" if len(set(closed)) == 1 else "列了互斥的去向"))
+        errs.append(f"doc.carried_over: 上一期记录 {ref} 的去向冲突（{'；'.join(why)}）——"
+                    + "，".join(f"{p}＝{o}" for p, o in u) + "；一条上一期记录只能有一个去向")
+
+
 def _check_carry(doc, recs, root, errs):
     """上一期的每条记录都要有去向：被本期某条记录的 prior.ref 接上，或写进顶层 carried_over。"""
     day, prev_ids = previous_period(root, doc["trade_date"])
@@ -160,13 +358,20 @@ def _check_carry(doc, recs, root, errs):
         errs.append(f"doc: 引用的上一期记录 {x} 不存在" + (f"（上一期是 {day}）" if day else "（没有上一期）"))
     for x in sorted(prev_ids - refs - carried):
         errs.append(f"doc: 上一期 {day} 的记录 {x} 没有去向——用某条记录的 prior.ref 接上，或写进 carried_over")
-    for x in sorted(refs & carried):
-        errs.append(f"doc.carried_over: {x} 已被本期记录接上，不要再列为已结或搁置")
 
 
 def validate(doc, themes=None, inputs_path=None):
     """返回错误列表；空列表即通过。themes 为允许的主线名集合（None 则不查）。
     给了 inputs_path 时，还会到它上一级目录里找上一期记录，核对承接。"""
+    try:
+        return _validate(doc, themes, inputs_path)
+    except (TypeError, AttributeError, KeyError, OverflowError, ValueError, RecursionError) as e:
+        # 应为文字或对象的字段写成了别的类型，或日期超出历法范围：算校验不过，不让程序崩掉
+        return [f"doc: 有字段的类型或取值不对，校验无法继续（{type(e).__name__}: {e}）——"
+                "对照 docs/自复盘-记录写法.md 的字段表检查"]
+
+
+def _validate(doc, themes, inputs_path):
     errs = []
     if not isinstance(doc, dict):
         return ["doc: 须为对象"]
@@ -175,8 +380,10 @@ def validate(doc, themes=None, inputs_path=None):
             errs.append(f"doc: 缺字段 {k}")
     if errs:
         return errs
-    if doc["schema_version"] != SCHEMA_VERSION or isinstance(doc["schema_version"], bool):
-        return [f"doc.schema_version: 本校验器只认 {SCHEMA_VERSION}（见 docs/自复盘-记录写法.md）"]
+    if type(doc["schema_version"]) is not int or doc["schema_version"] != SCHEMA_VERSION:
+        old = ("；1、2 是历史格式，原件不改、不按本版校验"
+               if not isinstance(doc["schema_version"], bool) and doc["schema_version"] in LEGACY_SCHEMAS else "")
+        return [f"doc.schema_version: 本校验器只认 {SCHEMA_VERSION}（见 docs/自复盘-记录写法.md）{old}"]
     if doc["session"] not in SESSIONS:
         errs.append(f"doc.session: 须为 {sorted(SESSIONS)} 之一")
     if not isinstance(doc["blind"], bool):
@@ -190,8 +397,10 @@ def validate(doc, themes=None, inputs_path=None):
     if obs is None or obs[1] is None:
         errs.append("doc.observed_at: 须为带时区的时刻，如 2026-11-17T08:00:00+00:00")
         obs = None
-    elif td is not None and obs[0] < td[0]:
-        errs.append("doc.observed_at: 早于交易日，盘后记录不可能在当日之前写成")
+    elif td is not None and obs[1] < a_close(td[0]):
+        errs.append("doc.observed_at: 早于交易日 A 股收盘（15:00 北京时间），盘后记录不可能在收盘之前写成")
+    cut = a_close(td[0]) if td is not None else None
+    pack_obs = pack = None
     for path, key, v in _walk(doc):
         if isinstance(v, float) and not math.isfinite(v):
             errs.append(f"{path}: 数值不是有限数")
@@ -206,8 +415,10 @@ def validate(doc, themes=None, inputs_path=None):
             else:
                 try:
                     pack = _load_json_strict(raw.decode("utf-8"))
+                    if not isinstance(pack, dict):
+                        errs.append("doc.inputs_sha256: 绑定的文件不是自复盘输入包")
+                        pack = None
                 except (ValueError, UnicodeDecodeError) as e:
-                    pack = None
                     errs.append(f"doc.inputs_sha256: 输入包读不出来（{e}）")
                 if pack is not None:
                     if not isinstance(pack, dict) or pack.get("kind") != "self_recap_inputs":
@@ -216,6 +427,18 @@ def validate(doc, themes=None, inputs_path=None):
                         errs.append(f"doc.inputs_sha256: 输入包的 schema_version 不在 {sorted(INPUT_SCHEMAS)} 内")
                     elif str(pack.get("trade_date")) != str(doc["trade_date"]):
                         errs.append(f"doc.trade_date: 与输入包的交易日 {pack.get('trade_date')} 不一致")
+                    else:
+                        # 交易日和校验值都对得上，还要核生成时刻：记录不可能写在它所绑定的输入包生成之前
+                        po = _parse_when(pack.get("observed_at_utc"))
+                        if po is None or po[1] is None:
+                            errs.append("doc.inputs_sha256: 输入包没有带时区的 observed_at_utc，无从核对它的生成时刻")
+                        else:
+                            pack_obs = po[1]
+                            if cut is not None and pack_obs < cut:
+                                errs.append("doc.inputs_sha256: 输入包生成于交易日 A 股收盘之前，不是这一期盘后的输入包")
+                            if obs is not None and pack_obs > obs[1]:
+                                errs.append(f"doc.observed_at: 早于所绑定输入包的生成时刻（inputs.json:observed_at_utc="
+                                            f"{pack.get('observed_at_utc')}），记录不可能在输入包生成之前写成")
     recs = doc["records"]
     if not isinstance(recs, list):
         return errs + ["doc.records: 须为列表"]
@@ -227,6 +450,7 @@ def validate(doc, themes=None, inputs_path=None):
             if (not isinstance(c, dict) or not c.get("ref") or c.get("outcome") not in CARRY_OUTCOMES
                     or not str(c.get("note", "")).strip()):
                 errs.append(f"doc.carried_over[{i}]: 须含 ref、outcome（{sorted(CARRY_OUTCOMES)}）与 note")
+    _check_carry_conflicts(doc, recs, errs)
     if inputs_path is not None and td is not None:
         _check_carry(doc, recs, Path(inputs_path).parent.parent, errs)
     if not recs and not str(doc.get("no_change_note", "")).strip():
@@ -298,33 +522,66 @@ def validate(doc, themes=None, inputs_path=None):
         if not isinstance(ch, dict) or not ch.get("baseline") or not ch.get("delta"):
             errs.append(f"{tag}.change: 须含 baseline 与 delta；基线未核写「基线未核」")
         th = r.get("theme")
-        if th is not None and themes is not None and th not in themes:
+        if th is not None and not isinstance(th, str):
+            errs.append(f"{tag}.theme: 须为主线名（文字）或 null")
+        elif th is not None and themes is not None and th not in themes:
             errs.append(f"{tag}.theme: 不是已登记的主线名；没有对应主线写 null")
         ev = r["evidence"]
         if not isinstance(ev, list):
             errs.append(f"{tag}.evidence: 须为列表")
             ev = []
+        n_before = 0           # A 股收盘前可得、没有标盘后跟踪的证据条数
         for j, e in enumerate(ev):
             et = f"{tag}.evidence[{j}]"
-            if not isinstance(e, dict) or e.get("kind") not in EVIDENCE_KINDS or not e.get("ref"):
-                errs.append(f"{et}: 须含 kind（{sorted(EVIDENCE_KINDS)}）与 ref")
+            if (not isinstance(e, dict) or not isinstance(e.get("kind"), str) or e["kind"] not in EVIDENCE_KINDS
+                    or not isinstance(e.get("ref"), str) or not e["ref"]):
+                errs.append(f"{et}: 须含 kind（{sorted(EVIDENCE_KINDS)}）与 ref（文字）")
                 continue
             ref = str(e["ref"])
             when = _parse_when(e.get("asof"))
+            phase = e.get("phase")
+            if phase is not None and not (isinstance(phase, str) and phase in PHASES):
+                errs.append(f"{et}.phase: 须为 {sorted(PHASES)} 之一")
+            if "available_at" in e:
+                av = _parse_when(e["available_at"])
+                if av is None or av[1] is None:
+                    errs.append(f"{et}.available_at: 须为带时区的时刻（这条证据实际可得的时点）")
+                elif when is not None and av[1] < datetime.datetime.combine(when[0], datetime.time(0), datetime.timezone.utc) \
+                        - datetime.timedelta(hours=14):
+                    errs.append(f"{et}.available_at: 早于 asof 那一天的开始")
+                elif obs is not None and av[1] > obs[1]:
+                    # V.V. 2026-12-04 差额复核：可得时点晚于写记录的时刻，写记录时不可能读到这条证据（逐条单独核，不依赖来源能否认出）
+                    errs.append(f"{et}.available_at: 晚于写记录的时刻（doc.observed_at={_fmt(obs[1])}），写记录时还不可能读到它")
             if not e.get("asof"):
                 errs.append(f"{et}: 缺 asof（证据的日期或时刻）")
             elif when is None:
                 errs.append(f"{et}.asof: 须为 YYYYMMDD、YYYY-MM-DD 或带时区的时刻")
-            elif obs is not None and not _not_after(when, obs):
-                errs.append(f"{et}.asof: 晚于写记录的时刻，写记录时还不可能知道")
-            if e["kind"] == "market_data":
-                m = re.match(r"market_data\.db:([a-z_]+):", ref)
-                if not m or m.group(1) not in MARKET_TABLES:
-                    errs.append(f"{et}.ref: kind=market_data 时须写成 market_data.db:<行情表>:…，表须在允许清单内")
-            elif e["kind"] == "inputs":
-                if not ref.startswith("inputs.json:"):
-                    errs.append(f"{et}.ref: kind=inputs 时须写成 inputs.json:<块内路径>")
-            elif e["kind"] == "url":
+            else:
+                src_errs, floor, src_sure, src_why = source_of(e, td[0] if td is not None else None, pack, pack_obs)
+                errs.extend(et + x for x in src_errs)
+                if not src_errs and floor is not None and "available_at" in e:
+                    av = _parse_when(e["available_at"])
+                    if av is not None and av[1] is not None and av[1] < floor:
+                        errs.append(f"{et}.available_at: 早于这个来源可能有数的最早时刻（{_fmt(floor)}，{src_why}）；"
+                                    "写你实际读到它的时刻，不要往前写")
+                got = evidence_available(e, td[0] if td is not None else None, pack, pack_obs)
+                # asof 自己就晚于写记录的时刻（只有日期的，按那一天在地球上最早开始的地方算）：不管来源认不认得出都报
+                start = when[1] or (datetime.datetime.combine(when[0], datetime.time(0), datetime.timezone.utc)
+                                    - datetime.timedelta(hours=14))
+                if obs is not None and start > obs[1] and not (got is not None and got[2] == "事先公布"):
+                    errs.append(f"{et}.asof: 晚于写记录的时刻，写记录时还不可能知道")
+                    got = None
+                if got is not None:
+                    avail, sure, how = got
+                    hint = "" if sure else "；要按更早的时点算就写 available_at（带时区，你实际读到它的时刻）"
+                    if obs is not None and avail > obs[1]:
+                        errs.append(f"{et}.asof: 晚于写记录的时刻，写记录时还不可能知道（最早可得 {_fmt(avail)}，{how}{hint}）")
+                    elif cut is not None and avail > cut and phase != "盘后跟踪":
+                        errs.append(f"{et}.phase: 这条证据在 A 股当日收盘后才可得（最早可得 {_fmt(avail)}，{how}），"
+                                    f"须写 phase「盘后跟踪」，不作当日方向依据{hint}")
+                    elif phase != "盘后跟踪":
+                        n_before += 1
+            if e["kind"] == "url":
                 if not re.match(r"https?://[^/\s]+/\S+", ref):
                     errs.append(f"{et}.ref: kind=url 时须为带路径的完整网址（只有站点首页不算）")
                 if e.get("body_read") not in BODY_READ:
@@ -336,6 +593,11 @@ def validate(doc, themes=None, inputs_path=None):
                         errs.append(f"{et}.first_public_at: 须为带时区的时刻；不知道就写「{UNKNOWN}」，不要假设已公开")
                     elif obs is not None and w[1] > obs[1]:
                         errs.append(f"{et}.first_public_at: 晚于写记录的时刻")
+                    elif cut is not None and w[1] > cut and phase != "盘后跟踪":
+                        errs.append(f"{et}.phase: 这件事在 A 股当日收盘后才首次公开，须写 phase「盘后跟踪」")
+        if r["direction"] in ("可加", "宜减") and ev and cut is not None and not n_before:
+            errs.append(f"{tag}.evidence: 方向为「{r['direction']}」时至少要有一条 A 股当日收盘前可得的证据；"
+                        "盘后跟踪证据不作当日方向依据")
     return errs
 
 
@@ -344,9 +606,13 @@ def main():
     ap.add_argument("records", type=Path, help="records.json 路径")
     a = ap.parse_args()
     try:
+        _sys.stdout.reconfigure(errors="backslashreplace")
+    except (AttributeError, ValueError):
+        pass
+    try:
         doc = _load_json_strict(a.records.read_text(encoding="utf-8"))
-    except ValueError as e:
-        print(f"未通过：文件读不出来（{e}）")
+    except (ValueError, OSError, RecursionError) as e:
+        print(f"未通过：文件读不出来（{type(e).__name__}: {str(e)[:200]}）")
         raise SystemExit(1)
     themes = None
     try:

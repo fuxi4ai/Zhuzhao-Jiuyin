@@ -7,6 +7,8 @@
 
 不读课件，不读任何课件派生表；只读行情库。取不到的字段写进 gaps，不补值。
 窗口按交易日历取：行情缺一天、篮子缺一只成员，对应读数为空并记缺口，不换成别的窗口或别的权重。
+美股窗口按纽约证券交易所的常规交易日取（us_sessions，按规则推算，不看任何报价）：
+哪怕某一天所有美股行都没到，那一天仍在窗口里，报缺失的会话日，20 日超额为空（V.V. 2026-11-18 返修清单）。
 输出默认落 data/self_recap/<交易日>/inputs.json；同名文件已存在则拒绝覆盖。
 
 V.V. 的工具拒绝把文件写进路径带「claude」开头目录的位置（GOTCHAS ERR-20261117-001），
@@ -71,6 +73,81 @@ def _open_days(conn, date, n):
     return days
 
 
+# 规则之外的临时休市（国丧日、灾害等）。规则推不出来，发生一次补一行；漏补只会多报一个缺口，不会少报
+US_EXTRA_CLOSED = {"20250109"}     # 卡特国葬日
+US_RULES_FROM = 2022               # 六月节 2022 年起休市；更早的年份规则不同，不推
+
+
+def _easter(y):
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    return datetime.date(y, (h + l - 7 * m + 114) // 31, (h + l - 7 * m + 114) % 31 + 1)
+
+
+def _nth(y, month, weekday, n):
+    """y 年 month 月第 n 个星期 weekday（周一为 0）；n=-1 取最后一个。"""
+    if n > 0:
+        d = datetime.date(y, month, 1)
+        return d + datetime.timedelta(days=(weekday - d.weekday()) % 7 + 7 * (n - 1))
+    d = datetime.date(y + (month == 12), month % 12 + 1, 1) - datetime.timedelta(days=1)
+    return d - datetime.timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _us_holidays(y):
+    def obs(d, sat_to_fri=True):
+        if d.weekday() == 6:
+            return d + datetime.timedelta(days=1)
+        if d.weekday() == 5:
+            return d - datetime.timedelta(days=1) if sat_to_fri else None
+        return d
+    hs = [obs(datetime.date(y, 1, 1), sat_to_fri=False),       # 元旦落在周六不提前休
+          _nth(y, 1, 0, 3), _nth(y, 2, 0, 3), _easter(y) - datetime.timedelta(days=2),
+          _nth(y, 5, 0, -1), obs(datetime.date(y, 6, 19)), obs(datetime.date(y, 7, 4)),
+          _nth(y, 9, 0, 1), _nth(y, 11, 3, 4), obs(datetime.date(y, 12, 25))]
+    return {h for h in hs if h is not None}
+
+
+def us_sessions(first, last):
+    """纽约证券交易所在 [first, last]（YYYYMMDD）内的常规交易日，升序。
+    只按规则推算（周末、固定假日及其顺延、耶稣受难日、US_EXTRA_CLOSED），不看任何报价。
+    规则不覆盖的年份返回 None——调用方报「窗口不可用」，不退回按报价取窗口。"""
+    try:
+        a = datetime.datetime.strptime(first, "%Y%m%d").date()
+        b = datetime.datetime.strptime(last, "%Y%m%d").date()
+    except (TypeError, ValueError):
+        return None
+    if a.year < US_RULES_FROM:
+        return None
+    hol = set()
+    for y in range(a.year, b.year + 1):
+        hol |= _us_holidays(y)
+    out, d = [], a
+    while d <= b:
+        s = d.strftime("%Y%m%d")
+        if d.weekday() < 5 and d not in hol and s not in US_EXTRA_CLOSED:
+            out.append(s)
+        d += datetime.timedelta(days=1)
+    return out
+
+
+def _us_window(date, n, calendar):
+    """严格早于 A 股交易日 date 的最近 n 个美国会话日；日历给不出来或不足 n 天 → None。"""
+    try:
+        end = datetime.datetime.strptime(date, "%Y%m%d").date() - datetime.timedelta(days=1)
+    except (TypeError, ValueError):
+        return None
+    start = end - datetime.timedelta(days=n * 2 + 20)
+    days = calendar(start.strftime("%Y%m%d"), end.strftime("%Y%m%d"))
+    if not days or len(days) < n:
+        return None
+    return sorted(days)[-n:]
+
+
 def _excess(series, bench, days):
     """days 这几天的超额之和（百分点）。返回 (数值, 缺数的日期列表)；有任何一天缺数则数值为 None。"""
     if not days:
@@ -88,8 +165,9 @@ def _basket(vals):
     return round(sum(vals) / len(vals), 2)
 
 
-def local_block(market_db, date=None):
-    """本地确认块。date 为 A 股交易日 YYYYMMDD；缺省取行情库最新一日。"""
+def local_block(market_db, date=None, us_calendar=us_sessions):
+    """本地确认块。date 为 A 股交易日 YYYYMMDD；缺省取行情库最新一日。
+    us_calendar(first, last) 给出美国会话日；缺省按交易所规则推算。"""
     gaps = []
     conn = _ro(market_db)
     try:
@@ -126,20 +204,22 @@ def local_block(market_db, date=None):
                 gaps.append(f"theme_etf_daily:{BENCHMARK}:{d}:missing")
 
         # 美股锚：只用严格早于 A 股交易日的美国日期（A 股当日收盘时，美股同日尚未收盘）。
-        # 美国没有本地日历表，窗口取「任一只美股锚有行情的日期」的并集的最近 20 天：
-        # 基准或某只锚在其中一天缺行，就是缺数，不让窗口悄悄往前挪。
+        # 窗口由交易所日历定，不由「哪些天恰好有报价」定：某个会话日所有美股行都没到，
+        # 窗口不会往前挪，那一天报 session_missing，受影响的 20 日超额为空。
         us = {}
         for tk, d, p in conn.execute(
                 "SELECT ticker, trade_date, pct_chg FROM us_anchor_daily WHERE trade_date<? ORDER BY trade_date",
                 (date,)):
             us.setdefault(tk, {})[d] = p
         us_bench = us.get(BENCHMARK_US, {})
-        us_all = sorted({d for s in us.values() for d in s})
-        us20 = us_all[-20:] if len(us_all) >= 20 else None
+        us_all = {d for s in us.values() for d in s}
+        us20 = _us_window(date, 20, us_calendar)
         if us20 is None:
-            gaps.append(f"us_anchor_daily:{date}:window_unavailable")
+            gaps.append(f"us_calendar:{date}:window_unavailable")
         else:
             for d in us20:
+                if d not in us_all:
+                    gaps.append(f"us_anchor_daily:*:{d}:session_missing")
                 if us_bench.get(d) is None:
                     gaps.append(f"us_anchor_daily:{BENCHMARK_US}:{d}:missing")
 
@@ -188,7 +268,9 @@ def local_block(market_db, date=None):
                               "a20": [d20[0], d20[-1]] if d20 else None,
                               "us20": [us20[0], us20[-1]] if us20 else None},
                   "basket_rule": "主线含多只 ETF 时取等权均值；任何一只缺数，该主线这一项为空并记缺口",
-                  "us_clock": "美股锚只取严格早于 A 股交易日的美国日期"}, gaps
+                  "us_clock": "美股锚只取严格早于 A 股交易日的美国日期",
+                  "us_calendar": "美股窗口按纽约证券交易所常规交易日取（按规则推算，不看报价）；"
+                                 "会话日整日缺数记 session_missing，20 日超额为空"}, gaps
 
 
 def build(date=None, tool=VV_TOOL, market_db=None, database_root=None):
@@ -197,7 +279,9 @@ def build(date=None, tool=VV_TOOL, market_db=None, database_root=None):
     pack = run_vv_tool(tool, database_root or config.DATABASE_ROOT)
     date, local, gaps = local_block(market_db, date)
     return {
-        "schema_version": 2,      # 2：窗口按交易日历取；主线单日涨跌改为成员等权（1 时取的是第一只）
+        # 2：窗口按交易日历取；主线单日涨跌改为成员等权（1 时取的是第一只）
+        # 3：美股窗口按交易所会话日历取，不再取「有报价的日期」（2026-12-04）
+        "schema_version": 3,
         "kind": "self_recap_inputs",
         "trade_date": date,
         "session": "盘后",
